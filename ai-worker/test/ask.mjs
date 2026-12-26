@@ -59,7 +59,7 @@ for (const q of questions) {
         const a = await converse([{ role: 'user', content: q }], post, run);
         console.log(calls.join('\n'));
         console.log(a.text);
-        a.buttons.forEach(b => console.log('  [button] ' + b.page + ' ' + b.shown));
+        a.buttons.forEach(b => console.log('  [button] ' + (b.file ? 'file' : b.page) + ' ' + b.shown));
     } catch (e) {
         console.log(calls.join('\n'));
         console.log('ERROR ' + e.message);

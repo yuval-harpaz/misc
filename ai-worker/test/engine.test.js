@@ -25,6 +25,8 @@ const checks = [
   ['couples 7-9', r({ relation: 'couples', ...o9 }, 'pairs'), 92], ['couples', r({ relation: 'couples' }, 'pairs'), 99],
   ['parents 7-9', r({ relation: 'parent_child', ...o9 }, 'parents'), 52], ['children 7-9', r({ relation: 'parent_child', ...o9 }, 'children'), 49],
   ['minors 7-9', r({ relation: 'parent_child', ...o9, child_age_max: 17 }, 'children'), 22],
+  ['file has all', run('make_file', { ...o9 }).button.people.length, 1226],
+  ['no file of suicides', !!run('make_file', { cause: ['התאבדות'] }).error, true],
   ['siblings', r({ relation: 'siblings' }, 'people'), 71], ['families 3+', r({ relation: 'families' }, 'families_with_3_or_more'), 44],
 ];
 let bad = 0;

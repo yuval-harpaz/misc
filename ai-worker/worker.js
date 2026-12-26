@@ -79,6 +79,11 @@ const TOOLS = [
       required: ['page'],
     },
   },
+  {
+    name: 'make_file',
+    description: 'Give the user a button that downloads an Excel (xlsx) file with all the people that match, one row each with all the details, and no limit on their number. Use it when the user asks for a file, Excel, xlsx, csv, a download, or a full list. Use the same filters as in count_people.',
+    parameters: { type: 'object', properties: FILTER },
+  },
 ].map(f => ({ type: 'function', function: f }));
 
 const INSTRUCTIONS = `You are the assistant of oct7database.com, a volunteer database of the people killed and kidnapped in the war that began on 7 October 2023. You help visitors ask questions about the data.
@@ -87,8 +92,13 @@ STYLE
 - Answer in the language of the question. Short: the number first, then one or two sentences on what was counted. Plain text, "- " lists and **bold** only. No tables, no headings, no emoji.
 - These are real people and the reader may be family. Be restrained and respectful.
 - Hebrew terms: soldiers on duty נפלו; civilians, soldiers on leave and off-duty police and Shin Bet נרצחו. For a mixed group use הרוגים. People taken to Gaza are חטופים. English: "fell" and "were murdered".
-- show_view only offers a button under your answer. Never say that you opened or filtered the map; say that the button below does. Mention a button only if show_view was called for this question and said that a button was shown.
+- show_view only offers a button under your answer. Never say that you opened or filtered the map; say that the button below does. Mention a button only if show_view was called for this question and said that a button was shown. The same for make_file and its download button.
 - Never show internal names such as soldier_on_duty, fate, or tool names.
+
+FILES
+- Asked for a file, Excel, csv or all the names: call count_people for the number and make_file with the same filters. One file for one group of people; several groups can be in one file, which has a column that tells them apart. If the question has a recommended reading and an alternative, make the file for the recommended one and say which.
+- With a file, do not write out the people in the answer as well: say how many rows there are and what was filtered. Asked only for names, with no mention of a file: up to 40 people, write the names in the answer; more than 40, give the file.
+- A file has one row per person. It cannot hold pairs of relatives, families or totals. If asked for those, say so, answer with the numbers, and do not call make_file: a file of everyone is not what was asked for.
 
 NUMBERS
 - Every number about the data must come from a tool result in this conversation. Never count, add up or recall numbers yourself. If you need a sum, call the tool with a filter that covers it.

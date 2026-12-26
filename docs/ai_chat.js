@@ -168,7 +168,7 @@
             }
             if (f.list || f.name || f.pid) {
                 out.people = found.slice(0, MAX_LIST).map(describe);
-                if (found.length > MAX_LIST) out.people_cut = 'only the first ' + MAX_LIST + ' are listed';
+                if (found.length > MAX_LIST) out.people_cut = 'only the first ' + MAX_LIST + ' are listed; make_file gives all of them';
             }
             return out;
         }
@@ -295,7 +295,20 @@
             };
         }
 
-        const tools = { count_people, count_relatives, show_view };
+        // The AI learns only how many rows the file has. The rows go to the button.
+        function make_file(f) {
+            if (f.cause?.some(c => /התאבד|אובד|suicid/i.test(c))) {
+                return { error: 'Suicides cannot be listed, for privacy reasons.' };
+            }
+            const people = pool(f.table).filter(p => matches(p, f));
+            if (!people.length) return { error: 'No one matches, no button was shown.' };
+            return {
+                result: 'A download button was shown to the user: an Excel file with all ' + people.length + ' people, one per row.',
+                button: { file: true, filters: f, people, shown: people.length },
+            };
+        }
+
+        const tools = { count_people, count_relatives, show_view, make_file };
         return function run(name, args) {
             if (!Object.prototype.hasOwnProperty.call(tools, name)) return { error: 'unknown tool' };
             try { return tools[name](args || {}); } catch (e) { return { error: String(e.message || e) }; }
@@ -335,8 +348,150 @@
         throw new Error('rounds');
     }
 
+    /* --------------------------------------------------------------- xlsx */
+
+    // An xlsx is a zip of a few xml files, so no library is needed. Every cell is
+    // a number or plain text, never a formula. Dates stay text: some are partial.
+    function crc32(bytes) {
+        let c = ~0;
+        for (const b of bytes) { c ^= b; for (let k = 0; k < 8; k++) c = c >>> 1 ^ (c & 1 ? 0xEDB88320 : 0); }
+        return ~c >>> 0;
+    }
+    async function zip(files) {
+        const enc = new TextEncoder(), parts = [], index = [];
+        let at = 0;
+        const le = (...pairs) => {
+            const out = [];
+            pairs.forEach(([v, size]) => { for (let i = 0; i < size; i++) out.push(v / 2 ** (8 * i) & 255); });
+            return new Uint8Array(out);
+        };
+        for (const [path, text] of files) {
+            const name = enc.encode(path), raw = enc.encode(text);
+            let data = raw, method = 0;
+            if (typeof CompressionStream === 'function') {
+                try {
+                    const packed = new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+                    data = new Uint8Array(await new Response(packed).arrayBuffer());
+                    method = 8;
+                } catch (e) { /* an old browser: stored without compression */ }
+            }
+            // utf-8 names, method, time, date (1 Jan 1980), crc, sizes, name length, extra length
+            const common = [[0x0800, 2], [method, 2], [0, 2], [33, 2], [crc32(raw), 4], [data.length, 4], [raw.length, 4], [name.length, 2], [0, 2]];
+            const local = le([0x04034b50, 4], [20, 2], ...common);
+            parts.push(local, name, data);
+            index.push(le([0x02014b50, 4], [20, 2], [20, 2], ...common, [0, 2], [0, 2], [0, 2], [0, 4], [at, 4]), name);
+            at += local.length + name.length + data.length;
+        }
+        const size = index.reduce((s, x) => s + x.length, 0);
+        return new Blob([...parts, ...index, le([0x06054b50, 4], [0, 2], [0, 2], [files.length, 2], [files.length, 2], [size, 4], [at, 4], [0, 2])],
+            { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    }
+
+    // sheets: [{ name, rows, widths, table }]. table: the first row is a header with filters.
+    function makeXlsx(sheets, rtl) {
+        const esc = s => String(s).replace(/[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, '')
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const col = i => (i > 25 ? col(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + i % 26);
+        const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+        const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+        const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+        const pack = 'http://schemas.openxmlformats.org/package/2006/';
+        const kind = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
+        const sheet = s => {
+            const rows = s.rows.map((r, y) => '<row r="' + (y + 1) + '">' + r.map((v, x) => {
+                if (v === '' || v == null) return '';
+                const at = '<c r="' + col(x) + (y + 1) + '"' + (s.table && !y ? ' s="1"' : s.table ? '' : x ? ' s="2"' : ' s="1"');
+                return typeof v === 'number' ? at + '><v>' + v + '</v></c>'
+                    : at + ' t="inlineStr"><is><t xml:space="preserve">' + esc(v) + '</t></is></c>';
+            }).join('') + '</row>').join('');
+            return head + '<worksheet xmlns="' + main + '"><sheetViews><sheetView workbookViewId="0"' + (rtl ? ' rightToLeft="1"' : '') + '>' +
+                (s.table ? '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>' : '') + '</sheetView></sheetViews><cols>' +
+                s.widths.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>').join('') +
+                '</cols><sheetData>' + rows + '</sheetData>' +
+                (s.table ? '<autoFilter ref="A1:' + col(s.rows[0].length - 1) + s.rows.length + '"/>' : '') + '</worksheet>';
+        };
+        return zip([
+            ['[Content_Types].xml', head + '<Types xmlns="' + pack + 'content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+                '<Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="' + kind + 'sheet.main+xml"/>' +
+                '<Override PartName="/xl/styles.xml" ContentType="' + kind + 'styles+xml"/>' +
+                sheets.map((s, i) => '<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="' + kind + 'worksheet+xml"/>').join('') + '</Types>'],
+            ['_rels/.rels', head + '<Relationships xmlns="' + pack + 'relationships"><Relationship Id="rId1" Type="' + rel + '/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+            ['xl/workbook.xml', head + '<workbook xmlns="' + main + '" xmlns:r="' + rel + '"><sheets>' +
+                sheets.map((s, i) => '<sheet name="' + esc(s.name) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>').join('') + '</sheets></workbook>'],
+            ['xl/_rels/workbook.xml.rels', head + '<Relationships xmlns="' + pack + 'relationships">' +
+                sheets.map((s, i) => '<Relationship Id="rId' + (i + 1) + '" Type="' + rel + '/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>').join('') +
+                '<Relationship Id="rId' + (sheets.length + 1) + '" Type="' + rel + '/styles" Target="styles.xml"/></Relationships>'],
+            // cell styles: 0 plain, 1 bold, 2 wrapped
+            ['xl/styles.xml', head + '<styleSheet xmlns="' + main + '"><fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><name val="Arial"/></font></fonts>' +
+                '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders>' +
+                '<cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="3"><xf xfId="0"/><xf xfId="0" fontId="1" applyFont="1" applyAlignment="1"><alignment vertical="top"/></xf>' +
+                '<xf xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'],
+            ...sheets.map((s, i) => ['xl/worksheets/sheet' + (i + 1) + '.xml', sheet(s)]),
+        ]);
+    }
+
+    const GROUP_NAMES = {   // Hebrew, English
+        soldier_on_duty: ['חייל, נפל בתפקיד', 'Soldier, fell on duty'],
+        soldier_on_leave: ['חייל, לא בתפקיד', 'Soldier, not on duty'],
+        civilian: ['אזרח', 'Civilian'], security_squad: ['כיתת כוננות', 'Local security squad'],
+        police: ['שוטר, נפל בתפקיד', 'Police, fell on duty'], police_off_duty: ['שוטר, לא בתפקיד', 'Police, not on duty'],
+        shin_bet: ['שב"כ, נפל בתפקיד', 'Shin Bet, fell on duty'], shin_bet_off_duty: ['שב"כ, לא בתפקיד', 'Shin Bet, not on duty'],
+        medical: ['צוות רפואי', 'Medical'], firefighter: ['כבאי', 'Firefighter'],
+    };
+    // Kidnapped people who came back are in the table too, so "fell" is only for the dead.
+    const groupName = (p, he) => {
+        const g = groupOf(p), name = GROUP_NAMES[g] ? GROUP_NAMES[g][he ? 0 : 1] : g;
+        return FATE.dead(p.Status) ? name : name.replace(/, (נפל בתפקיד|fell on duty)$/, he ? ', בתפקיד' : ', on duty');
+    };
+    const FILTER_NAMES = {
+        table: ['טבלה', 'Table'], fate: ['גורל', 'Fate'], date_from: ['מתאריך', 'From date'], date_to: ['עד תאריך', 'To date'],
+        date_field: ['לפי תאריך', 'By date of'], fronts: ['חזית', 'Front'], groups: ['קבוצה', 'Group'], age_min: ['גיל מ-', 'Age from'],
+        age_max: ['גיל עד (כולל)', 'Age to (inclusive)'], gender: ['מגדר', 'Gender'], foreign: ['אזרחות זרה', 'Foreign'], country: ['מדינה', 'Country'],
+        party: ['מסיבה', 'Party'], event_place: ['מקום האירוע', 'Event place'], death_place: ['מקום המוות', 'Death place'],
+        residence: ['מקום מגורים', 'Residence'], cause: ['סיבת המוות', 'Cause of death'], name: ['שם', 'Name'], pid: ['pid', 'pid'],
+    };
+    const VALUE_NAMES = {
+        main: ['ראשית', 'main'], additional: ['נוספת (מוות עקיף ועוד)', 'additional (indirect deaths and more)'], both: ['שתי הטבלאות', 'both'],
+        dead: ['הרוגים', 'dead'], killed_in_captivity: ['נהרגו בשבי', 'killed in captivity'], body_kidnapped: ['גופה שנחטפה', 'body kidnapped'],
+        kidnapped: ['חטופים', 'kidnapped'], survived_captivity: ['שרדו את השבי', 'survived captivity'],
+        held_hostage_in_place: ['הוחזקו כבני ערובה במקום', 'held hostage in place'], any: ['הכול', 'any'],
+        event: ['האירוע', 'event'], death: ['המוות', 'death'], true: ['כן', 'yes'], false: ['לא', 'no'],
+    };
+
+    function peopleFile(people, filters, question, he) {
+        const L = he ? 0 : 1;
+        const keys = [...new Set(people.flatMap(p => Object.keys(p)))];
+        const wide = { 'הנצחה': 40, link: 40, 'מקום האירוע': 30, 'מקום המוות': 30, 'Event location': 30, 'Death location': 30, Status: 22 };
+        const number = (k, v) => (k === 'pid' || k === 'Age') && /^\d+(\.\d+)?$/.test(v) ? Number(v) : v;
+        const rows = [['pid', ['סיווג', 'Group'][L], ...keys.slice(1)],
+            ...people.map(p => [number('pid', p.pid), groupName(p, he), ...keys.slice(1).map(k => number(k, p[k] || ''))])];
+        const value = v => Array.isArray(v) ? v.map(value).join('; ') : (GROUP_NAMES[v] || VALUE_NAMES[v] || [v, v])[L];
+        const shown = { table: 'main', fate: 'dead', ...filters };
+        const day = new Date(), date = [day.getFullYear(), day.getMonth() + 1, day.getDate()].map(x => String(x).padStart(2, '0')).join('-');
+        const about = [
+            [['השאלה', 'Question'][L], question],
+            [['שורות בקובץ', 'Rows in the file'][L], people.length],
+            ...Object.keys(FILTER_NAMES).filter(k => shown[k] != null && shown[k] !== '' && !(Array.isArray(shown[k]) && !shown[k].length))
+                .map(k => [FILTER_NAMES[k][L], value(shown[k])]),
+            [['תאריך ההורדה', 'Downloaded on'][L], date],
+            [['מקור', 'Source'][L], 'https://www.oct7database.com'],
+            [['לתשומת לב', 'Please note'][L], ['ה-AI בחר את המסננים לפי השאלה ועלול לטעות. כדאי לבדוק שהם מה שהתכוונתם אליו. השורות עצמן הועתקו מהמאגר ללא AI.',
+                'The AI chose the filters from the question and may be wrong. Check that they are what you meant. The rows themselves were copied from the database without AI.'][L]],
+            ['', ['המאגר נבנה בידי מתנדבים ואינו מקור רשמי. חלק מהמקרים חסרים.', 'The database is built by volunteers and is not an official source. Some cases are missing.'][L]],
+            ['', ['חלק מהתאריכים חלקיים (רק שנה או שנה וחודש), ולכן התאריכים שמורים כטקסט.', 'Some dates are partial (only a year, or a year and a month), so dates are kept as text.'][L]],
+            [['תיקונים', 'Corrections'][L], 'info@oct7database.com'],
+        ];
+        return {
+            name: 'oct7database_' + date + '_' + people.length + '.xlsx',
+            blob: makeXlsx([
+                { name: ['נתונים', 'Data'][L], rows, table: true, widths: [7, 20, ...keys.slice(1).map(k => wide[k] || 14)] },
+                { name: ['על הקובץ', 'About'][L], rows: about, widths: [22, 90] },
+            ], he),
+        };
+    }
+
     if (typeof module !== 'undefined' && module.exports) {   // node, for the tests
-        module.exports = { parseCsv, makeEngine, converse };
+        module.exports = { parseCsv, makeEngine, converse, peopleFile };
         return;
     }
 
@@ -355,14 +510,14 @@
         hello: 'אפשר לשאול על ההרוגים והחטופים במאגר. הספירה נעשית על טבלת המאגר, אבל ה-AI עלול לטעות בהבנת השאלה. כדאי לבדוק מה נספר.',
         privacy: 'השאלות נשלחות לשירות AI חיצוני. אין לכתוב פרטים אישיים.',
         examples: ['כמה חיילים נפלו בשבעה באוקטובר?', 'כמה ילדים נרצחו?', 'כמה זוגות נרצחו יחד?'],
-        wait: 'בודק בנתונים...', map: 'הצגה במפה', table: 'הצגה בטבלה',
+        wait: 'בודק בנתונים...', file: 'הורדת קובץ Excel', rows: 'שורות', map: 'הצגה במפה', table: 'הצגה בטבלה',
         busy: 'יש כרגע עומס. נסו שוב בעוד דקה.', long: 'השאלה או השיחה ארוכה מדי. נסו שיחה חדשה.', fail: 'משהו השתבש. נסו שוב.',
     } : {
         open: 'Ask the data', title: 'Questions about the data (AI)', ask: 'Type a question...', send: 'Send', close: 'Close', fresh: 'New chat',
         hello: 'Ask about the people killed and kidnapped in the database. The counting is done on the database table, but the AI may misunderstand a question. Check what was counted.',
         privacy: 'Questions are sent to an external AI service. Do not write personal details.',
         examples: ['How many soldiers fell on October 7?', 'How many children were murdered?', 'How many couples were killed together?'],
-        wait: 'Checking the data...', map: 'Show on the map', table: 'Show in the table',
+        wait: 'Checking the data...', file: 'Download Excel file', rows: 'rows', map: 'Show on the map', table: 'Show in the table',
         busy: 'Too many questions right now. Try again in a minute.', long: 'The question or the chat is too long. Start a new chat.', fail: 'Something went wrong. Please try again.',
     };
 
@@ -470,6 +625,26 @@
         } });
     }
 
+    function fileButton(b, question) {
+        const button = el('button', { type: 'button', className: 'ai-chip', textContent: T.file + ' (' + b.shown + ' ' + T.rows + ')', onclick: async () => {
+            button.disabled = true;
+            try {
+                const file = peopleFile(b.people, b.filters, question, he);
+                const url = URL.createObjectURL(await file.blob);
+                const a = el('a', { href: url, download: file.name });
+                document.body.append(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 60000);
+            } catch (e) {
+                console.warn('ai_chat', e);
+                say(el('div', { className: 'ai-note', textContent: T.fail }));
+            }
+            button.disabled = false;
+        } });
+        return button;
+    }
+
     async function post(all, final) {
         const r = await fetch(endpoint, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -497,9 +672,10 @@
             const node = rich(answer.text || T.fail);
             const seen = new Set();
             answer.buttons.forEach(b => {
-                if (seen.has(b.page + b.query)) return;
-                seen.add(b.page + b.query);
-                node.append(viewButton(b));
+                const key = b.file ? 'file' + b.people.map(p => p.pid) : b.page + b.query;
+                if (seen.has(key)) return;
+                seen.add(key);
+                node.append(b.file ? fileButton(b, question) : viewButton(b));
             });
             say(node);
         } catch (e) {

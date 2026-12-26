@@ -42,11 +42,13 @@ async function serve(p, session) {
         const file = path.join(docs, path.basename(url.pathname));
         if (fs.existsSync(file)) body = fs.readFileSync(file);
         else { status = 404; body = Buffer.from(''); }
+        if (off.has(session) && url.pathname === '/ai_chat.js') body = Buffer.from(body.toString().replace(/const ENDPOINT = '[^']*'/, "const ENDPOINT = ''"));
         headers = [{ name: 'Content-Type', value: TYPES[path.extname(file)] || 'application/octet-stream' }];
     }
     await send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: status, responseHeaders: headers,
         body: body.toString('base64') }, session);
 }
+const off = new Set();   // sessions that get the script with an empty ENDPOINT
 const errors = [];
 ws.onmessage = e => {
     const m = JSON.parse(e.data);
@@ -66,6 +68,7 @@ async function open(page, width, height, endpoint) {
     await s('Page.enable');
     await s('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 });
     await s('Fetch.enable', { patterns: [{ urlPattern: 'https://info.oct7database.com/*' }, { urlPattern: WORKER + '*' }] });
+    if (!endpoint) off.add(sessionId);
     if (endpoint) await s('Page.addScriptToEvaluateOnNewDocument', { source: `window.OCT7_AI_ENDPOINT = ${JSON.stringify(WORKER)};` });
     await s('Page.navigate', { url: 'https://info.oct7database.com/' + page });
     const run = async expression => (await s('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value;
@@ -106,13 +109,27 @@ async function tableTest() {
     check('table_en: number 99', /99/.test(text), '\n' + text.slice(-500));
     await p.shot('table_phone.png');
 }
+async function fileTest() {
+    const p = await open('table.html', 1200, 800, true);
+    check('file: button', await p.until(`!!document.getElementById('ai-open')`, 15));
+    await p.run(ask('תכין לי קובץ אקסל של כל השוטרים שנהרגו בשבעה באוקטובר, כולל מי שלא היו בתפקיד'));
+    check('file: answered', await p.until(answered, 40));
+    await p.shot('file_answer.png');
+    const chip = `[...document.querySelectorAll('#ai-log .ai-chip')].find(b => b.textContent.includes('Excel'))`;
+    check('file: 58 rows', /58/.test(await p.run(`${chip}?.textContent || ''`)), '\n' + (await p.run(`document.getElementById('ai-log').innerText`)).slice(-450));
+    await p.run(`${chip}?.click()`);
+    const saved = () => fs.readdirSync(out).find(f => /_58\.xlsx$/.test(f));
+    for (let i = 0; i < 40 && !saved(); i++) await sleep(250);
+    check('file: downloaded', !!saved(), saved());
+}
 async function offTest() {
     const p = await open('table.html', 1200, 800, false);
     await p.until(`document.readyState === 'complete'`, 15);
     await sleep(1000);
     check('no endpoint: no button', !(await p.run(`!!document.getElementById('ai-open')`)));
 }
-await Promise.all([mapTest(), tableTest(), offTest()].map(t => t.catch(e => { bad++; console.log('FAIL', e.message); })));
+await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: out });
+await Promise.all([mapTest(), tableTest(), fileTest(), offTest()].map(t => t.catch(e => { bad++; console.log('FAIL', e.message); })));
 check('no script errors', !errors.length, errors.slice(0, 3).join(' | '));
 clearTimeout(stop);
 chrome.kill();

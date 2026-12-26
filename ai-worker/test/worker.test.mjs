@@ -19,7 +19,7 @@ is('nothing was sent so far', sent, null);
 const r = await call({ ...u('שלום'), model: 'expensive', tools: [] });
 is('good question', r.status, 200);
 is('model cannot be changed by the caller', sent.body.model, 'm');
-is('tools are the worker\'s own', sent.body.tools.length, 3);
+is('tools are the worker\'s own', sent.body.tools.length, 4);
 is('CORS header', r.headers.get('Access-Control-Allow-Origin'), site);
 is('key is not in the reply', (await r.text()).includes('Bearer'), false);
 is('the guide is sent', sent.body.messages[0].content.includes('GUIDE TEXT'), true);
