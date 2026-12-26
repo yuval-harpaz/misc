@@ -64,7 +64,8 @@
     function groupOf(p) {
         if (p.Role !== 'אזרח') return ROLE_GROUP[p.Role] || p.Role;
         return p['הנצחה'].includes('idf.il') && p.pid !== NOT_A_SOLDIER
-            ? 'soldier_on_leave' : 'civilian';
+            ? 'soldier_on_leave' : p['הנצחה'].includes('police.gov.il') ? 'police_off_duty'
+                : p['הנצחה'].includes('shabak.gov.il') ? 'shin_bet_off_duty' : 'civilian';
     }
 
     // A date that is only a year or a month is in range when any day of it is.

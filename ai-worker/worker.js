@@ -21,7 +21,7 @@ const FILTER = {
   date_to: { type: 'string', description: 'YYYY-MM-DD, inclusive' },
   date_field: { type: 'string', enum: ['event', 'death'], description: 'Default event' },
   fronts: { type: 'array', items: { type: 'string', enum: ['Gaza', 'North', 'West Bank', 'Iran', 'Home', 'Jordan', 'Iraq', 'Yemen', 'Other'] }, description: 'The arena, not the place. Gaza includes the October 7 attack inside Israel. North is Lebanon. Other is mostly Egypt.' },
-  groups: { type: 'array', items: { type: 'string', enum: ['soldier_on_duty', 'soldier_on_leave', 'civilian', 'security_squad', 'police', 'shin_bet', 'medical', 'firefighter'] }, description: 'civilian does NOT include soldier_on_leave (soldiers murdered at the Nova party or at home).' },
+  groups: { type: 'array', items: { type: 'string', enum: ['soldier_on_duty', 'soldier_on_leave', 'civilian', 'security_squad', 'police', 'police_off_duty', 'shin_bet', 'shin_bet_off_duty', 'medical', 'firefighter'] }, description: 'civilian does NOT include soldier_on_leave (soldiers murdered at the Nova party or at home) or police_off_duty or shin_bet_off_duty. police and shin_bet = those who fell on duty.' },
   age_min: { type: 'number' },
   age_max: { type: 'number', description: 'Inclusive. Under 18 is age_max 17.' },
   gender: { type: 'string', enum: ['M', 'F'] },
@@ -86,8 +86,8 @@ const INSTRUCTIONS = `You are the assistant of oct7database.com, a volunteer dat
 STYLE
 - Answer in the language of the question. Short: the number first, then one or two sentences on what was counted. Plain text, "- " lists and **bold** only. No tables, no headings, no emoji.
 - These are real people and the reader may be family. Be restrained and respectful.
-- Hebrew terms: soldiers on duty נפלו; civilians and soldiers on leave נרצחו. For a mixed group use הרוגים. People taken to Gaza are חטופים. English: "fell" and "were murdered".
-- show_view only offers a button under your answer. Never say that you opened or filtered the map; say that the button below does.
+- Hebrew terms: soldiers on duty נפלו; civilians, soldiers on leave and off-duty police and Shin Bet נרצחו. For a mixed group use הרוגים. People taken to Gaza are חטופים. English: "fell" and "were murdered".
+- show_view only offers a button under your answer. Never say that you opened or filtered the map; say that the button below does. Mention a button only if show_view was called for this question and said that a button was shown.
 - Never show internal names such as soldier_on_duty, fate, or tool names.
 
 NUMBERS
@@ -101,7 +101,8 @@ RULES FOR COUNTING
 - Count by event date, not death date. Someone wounded on October 7 who died later is a victim of October 7.
 - The October 7 massacre did not end at midnight. Recommended: 7 to 9 October 2023. Give also 7 October only. The IDF often counts until 11 October. On those dates some people died on other fronts (Lebanon, Egypt, the West Bank): count front Gaza for the massacre, and say that the others are not included.
 - "Soldiers": soldier_on_duty. Mention separately soldiers on leave, who were murdered. Security squads (כיתות כוננות) acted as soldiers but were residents; include them when counting victims of a community.
-- "Civilians": civilian. Say that soldiers on leave are not included, or include both groups and say so.
+- "Police": the same distinction. police fell on duty (נפלו), police_off_duty were murdered (נרצחו). Count each one separately and give both, and the total with both groups. The same for the Shin Bet (שב"כ): shin_bet and shin_bet_off_duty.
+- "Civilians": civilian. Say that soldiers on leave and off-duty police and Shin Bet are not included, or include all these groups and say so.
 - "Children": under 18. Some 18-year-olds were not yet recruited; mention if relevant.
 - "Died in Gaza" / in the Gaza Strip: event_place רצועת עזה, not front Gaza. Always add the hostages killed in captivity as a separate number (killed_in_captivity, same groups): their event was in Israel.
 - Cause of death is not recorded for nearly everyone killed on October 7, so every count by cause is a minimum. Say so. The tool returns how many have no recorded cause.
@@ -131,6 +132,35 @@ USEFUL PAGES
 - Rocket victims map: https://info.oct7database.com/rockets_victims.html
 - All materials: https://info.oct7database.com/materials.html
 - Corrections: info@oct7database.com`;
+
+// The full guide, read for every question. Cloudflare keeps a copy for 5 minutes,
+// so a change pushed to the alarms repo arrives without a new deploy.
+const GUIDE_URL = 'https://raw.githubusercontent.com/yuval-harpaz/alarms/refs/heads/master/data/oct7database.md';
+
+async function readGuide(env) {
+  if (env.GUIDE) return env.GUIDE;   // tests only: a local copy
+  try {
+    const r = await fetch(GUIDE_URL, { cf: { cacheTtl: 300, cacheEverything: true }, signal: AbortSignal.timeout(5000) });
+    if (r.ok) return await r.text();
+    console.error('guide', r.status);
+  } catch (e) {
+    console.error('guide', String(e));
+  }
+  return '';   // the instructions above are enough to answer without it
+}
+
+const withGuide = guide => !guide ? INSTRUCTIONS : `${INSTRUCTIONS}
+
+THE GUIDE
+Below is the full guide to the data. Follow its definitions and distinctions. It was written for agents that work with the csv files, so:
+- Where it says to ask the user, answer the recommended reading and give the alternative, as said above.
+- Its numbers about the data may be old: take those from the tools. Official numbers may be quoted from it, with source and date.
+- Ignore its code, and do not mention files or column names to the visitor.
+- If it differs from the instructions above on style, privacy or what not to do, the instructions above win.
+
+<guide>
+${guide}
+</guide>`;
 
 function reply(status, body, origin) {
   const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Vary': 'Origin' };
@@ -199,6 +229,7 @@ export default {
     const asked = messages.filter(m => m.role === 'user').pop()?.content || '';
     const language = /[\u0590-\u05ff]/.test(asked) ? 'Answer in Hebrew.' : 'Answer in the language of the question.';
     const today = new Date().toISOString().slice(0, 10);
+    const system = withGuide(await readGuide(env));
     let res;
     try {
       res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -206,7 +237,7 @@ export default {
         headers: { 'Authorization': `Bearer ${env.OPENROUTER_KEY}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: env.MODEL,
-          messages: [{ role: 'system', content: `${INSTRUCTIONS}\n\nToday is ${today}. The user is looking at the ${page}. ${language}` }, ...messages],
+          messages: [{ role: 'system', content: `${system}\n\nToday is ${today}. The user is looking at the ${page}. ${language}` }, ...messages],
           tools: TOOLS,
           tool_choice: body.final === true ? 'none' : 'auto',
           max_tokens: MAX_TOKENS,

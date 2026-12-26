@@ -1,7 +1,8 @@
 // node test/worker.test.mjs -- the Worker's refusals. Calls no outside service.
 import worker from '../worker.js';
 let sent = null, bad = 0;
-globalThis.fetch = async (url, o) => { sent = { url, body: JSON.parse(o.body), auth: o.headers.Authorization }; return Response.json({ choices: [{ message: { content: 'hi' } }] }); };
+let guide = () => new Response('GUIDE TEXT');
+globalThis.fetch = async (url, o) => { if (url.endsWith('.md')) return guide(); sent = { url, body: JSON.parse(o.body), auth: o.headers.Authorization }; return Response.json({ choices: [{ message: { content: 'hi' } }] }); };
 const env = { OPENROUTER_KEY: 'k', MODEL: 'm' }, site = 'https://info.oct7database.com';
 const call = (body, { origin = site, method = 'POST', e = env } = {}) => worker.fetch(new Request('https://w.dev/', { method,
   headers: { Origin: origin }, body: method === 'POST' ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined }), e);
@@ -21,4 +22,8 @@ is('model cannot be changed by the caller', sent.body.model, 'm');
 is('tools are the worker\'s own', sent.body.tools.length, 3);
 is('CORS header', r.headers.get('Access-Control-Allow-Origin'), site);
 is('key is not in the reply', (await r.text()).includes('Bearer'), false);
+is('the guide is sent', sent.body.messages[0].content.includes('GUIDE TEXT'), true);
+guide = () => { throw new Error('down'); };
+is('answers without the guide', (await call(u('a'))).status, 200);
+is('instructions are still sent', sent.body.messages[0].content.includes('RULES FOR COUNTING'), true);
 process.exit(bad ? 1 : 0);

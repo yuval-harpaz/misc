@@ -39,8 +39,9 @@ To turn it off: empty `ENDPOINT` and push, or at once with `npx wrangler delete`
 ## Changing things
 
 - Model: `MODEL` in `wrangler.jsonc`, then `npx wrangler deploy`.
-- What the AI is told: `INSTRUCTIONS` in `worker.js`. It is a short version of `data/oct7database.md` in alarms. When the
-  rules or the official numbers there change, change them here too, then deploy.
+- What the AI is told: `INSTRUCTIONS` in `worker.js`. The Worker also reads the pushed
+  `data/oct7database.md` of alarms for every question (kept 5 minutes), so a rule added there needs no deploy. A rule that
+  needs a new filter must also be added to the tools here and to `docs/ai_chat.js`.
 
 ## Tests
 

@@ -19,7 +19,8 @@ const engine = makeEngine(load('oct7database.csv'), load('oct7database_additiona
 const args = process.argv.slice(2);
 const at = args.indexOf('--model');
 const MODEL = at >= 0 ? args.splice(at, 2)[1] : 'openai/gpt-6-luna';
-const env = { OPENROUTER_KEY: process.env.OPENROUTER_KEY, MODEL };
+const env = { OPENROUTER_KEY: process.env.OPENROUTER_KEY, MODEL,
+    GUIDE: fs.readFileSync(path.join(os.homedir(), 'alarms/data/oct7database.md'), 'utf8') };
 const questions = args.length ? args : [
     'כמה חיילים נפלו בשבעה באוקטובר?',
     'כמה ילדים נרצחו?',
