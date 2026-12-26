@@ -591,7 +591,7 @@
     const send = el('button', { type: 'submit', textContent: T.send });
     const form = el('form', { id: 'ai-form' }, input, send);
     const fresh = el('button', { type: 'button', textContent: T.fresh });
-    const close = el('button', { type: 'button', textContent: '✕', title: T.close });
+    const close = el('button', { type: 'button', textContent: '−', title: T.close });
     close.setAttribute('aria-label', T.close);
     const panel = el('div', { id: 'ai-panel', dir: he ? 'rtl' : 'ltr' },
         el('div', { id: 'ai-head' }, el('b', { textContent: T.title }), fresh, close), log, form);
