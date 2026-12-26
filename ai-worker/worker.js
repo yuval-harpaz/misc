@@ -176,7 +176,7 @@ function reply(status, body, origin) {
   const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Vary': 'Origin' };
   if (origin) {
     headers['Access-Control-Allow-Origin'] = origin;
-    headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS';
+    headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS';
     headers['Access-Control-Allow-Headers'] = 'Content-Type';
     headers['Access-Control-Max-Age'] = '86400';
   }
@@ -220,6 +220,7 @@ export default {
     const allowed = (env.ALLOWED_ORIGINS || 'https://info.oct7database.com').split(',').map(s => s.trim());
     if (!allowed.includes(origin)) return reply(403, { error: 'origin' });
     if (request.method === 'OPTIONS') return reply(204, null, origin);
+    if (request.method === 'GET') return reply(200, { model: env.MODEL }, origin);   // for the "?" button
     if (request.method !== 'POST') return reply(405, { error: 'method' }, origin);
 
     if (env.LIMITER) {

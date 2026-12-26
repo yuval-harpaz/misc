@@ -94,6 +94,9 @@ async function mapTest() {
     check('map: number 254', /254/.test(text), '\n' + text.slice(-700));
     const chips = `[...document.querySelectorAll('#ai-log .ai-chip')].pop()`;
     await p.shot('map_answer.png');
+    await p.run(`document.querySelector('#ai-head button[title="מידע"]').click()`);
+    check('map: model and guide', await p.until(`/gpt-6-luna/.test(document.getElementById('ai-log').innerText) && !!document.querySelector('#ai-log a[href$="oct7database.md"]')`, 5));
+    await p.shot('about_map.png');
     await p.run(`${chips}.click()`);
     await sleep(1500);
     check('map: filter applied', /254/.test(await p.run(`document.getElementById('counts').innerText`)),
@@ -108,6 +111,9 @@ async function tableTest() {
     const text = await p.run(`document.getElementById('ai-log').innerText`);
     check('table_en: number 99', /99/.test(text), '\n' + text.slice(-500));
     await p.shot('table_phone.png');
+    await p.run(`document.querySelector('#ai-head button[title="About"]').click()`);
+    check('table_en: model and guide', await p.until(`/gpt-6-luna/.test(document.getElementById('ai-log').innerText) && !!document.querySelector('#ai-log a[href$="oct7database.md"]')`, 5));
+    await p.shot('about_phone.png');
 }
 async function fileTest() {
     const p = await open('table.html', 1200, 800, true);

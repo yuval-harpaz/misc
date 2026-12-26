@@ -11,6 +11,7 @@
     const ENDPOINT = 'https://oct7-ai.yuvharpaz.workers.dev';   // e.g. 'https://oct7-ai.<your-subdomain>.workers.dev'
 
     const DATA = 'https://raw.githubusercontent.com/yuval-harpaz/alarms/refs/heads/master/data/';
+    const GUIDE = 'https://github.com/yuval-harpaz/alarms/blob/master/data/oct7database.md';
     const SITE = 'https://info.oct7database.com/';
     const MAX_ROUNDS = 6;      // tool rounds for one question
     const MAX_LIST = 40;
@@ -506,14 +507,14 @@
     const he = document.documentElement.lang !== 'en';
     const isMap = typeof window.applyPreset === 'function';
     const T = he ? {
-        open: 'שאלו את הנתונים', title: 'שאלות על הנתונים (AI)', ask: 'כתבו שאלה...', send: 'שליחה', close: 'סגירה', fresh: 'שיחה חדשה',
+        open: 'שאלו את הנתונים', title: 'שאלות על הנתונים (AI)', ask: 'כתבו שאלה...', send: 'שליחה', close: 'סגירה', about: 'מידע', model: 'מודל ה-AI: ', guide: 'המדריך לנתונים שה-AI קורא לפני כל תשובה', fresh: 'שיחה חדשה',
         hello: 'אפשר לשאול על ההרוגים והחטופים במאגר. הספירה נעשית על טבלת המאגר, אבל ה-AI עלול לטעות בהבנת השאלה. כדאי לבדוק מה נספר.',
         privacy: 'השאלות נשלחות לשירות AI חיצוני. אין לכתוב פרטים אישיים.',
         examples: ['כמה חיילים נפלו בשבעה באוקטובר?', 'כמה ילדים נרצחו?', 'כמה זוגות נרצחו יחד?'],
         wait: 'בודק בנתונים...', file: 'הורדת קובץ Excel', rows: 'שורות', map: 'הצגה במפה', table: 'הצגה בטבלה',
         busy: 'יש כרגע עומס. נסו שוב בעוד דקה.', long: 'השאלה או השיחה ארוכה מדי. נסו שיחה חדשה.', fail: 'משהו השתבש. נסו שוב.',
     } : {
-        open: 'Ask the data', title: 'Questions about the data (AI)', ask: 'Type a question...', send: 'Send', close: 'Close', fresh: 'New chat',
+        open: 'Ask the data', title: 'Questions about the data (AI)', ask: 'Type a question...', send: 'Send', close: 'Close', about: 'About', model: 'AI model: ', guide: 'The guide to the data, which the AI reads before every answer', fresh: 'New chat',
         hello: 'Ask about the people killed and kidnapped in the database. The counting is done on the database table, but the AI may misunderstand a question. Check what was counted.',
         privacy: 'Questions are sent to an external AI service. Do not write personal details.',
         examples: ['How many soldiers fell on October 7?', 'How many children were murdered?', 'How many couples were killed together?'],
@@ -591,15 +592,31 @@
     const send = el('button', { type: 'submit', textContent: T.send });
     const form = el('form', { id: 'ai-form' }, input, send);
     const fresh = el('button', { type: 'button', textContent: T.fresh });
+    const about = el('button', { type: 'button', textContent: '?', title: T.about });
+    about.setAttribute('aria-label', T.about);
     const close = el('button', { type: 'button', textContent: '−', title: T.close });
     close.setAttribute('aria-label', T.close);
     const panel = el('div', { id: 'ai-panel', dir: he ? 'rtl' : 'ltr' },
-        el('div', { id: 'ai-head' }, el('b', { textContent: T.title }), fresh, close), log, form);
+        el('div', { id: 'ai-head' }, el('b', { textContent: T.title }), fresh, about, close), log, form);
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-label', T.title);
     const opener = el('button', { id: 'ai-open', type: 'button', textContent: T.open });
 
     function say(node) { log.append(node); log.scrollTop = log.scrollHeight; return node; }
+
+    // The "?" button shows or hides the model, as the Worker reports it, and the guide.
+    let info = null;
+    async function showAbout() {
+        if (info?.isConnected) { info.remove(); return; }
+        const model = el('div');
+        info = say(el('div', { className: 'ai-note' }, model,
+            el('a', { href: GUIDE, target: '_blank', rel: 'noopener', textContent: T.guide })));
+        try {
+            const name = (await (await fetch(endpoint)).json()).model;
+            if (name) model.append(T.model, el('bdi', { textContent: name }));
+            log.scrollTop = log.scrollHeight;
+        } catch (e) { /* the link is shown without the model */ }
+    }
 
     function welcome() {
         chat++; messages = []; busy = false; send.disabled = false;
@@ -694,6 +711,7 @@
         if (e.key === 'Escape') close.click();
         if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(input.value); }
     };
+    about.onclick = showAbout;
     fresh.onclick = () => { welcome(); input.focus(); };
     opener.onclick = () => { panel.classList.add('open'); opener.style.display = 'none'; input.focus(); };
     close.onclick = () => { panel.classList.remove('open'); opener.style.display = ''; opener.focus(); };
