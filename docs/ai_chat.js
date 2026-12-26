@@ -8,7 +8,7 @@
 (function () {
     'use strict';
 
-    const ENDPOINT = 'https://developers.cloudflare.com/cf/';   // e.g. 'https://oct7-ai.<your-subdomain>.workers.dev'
+    const ENDPOINT = 'https://oct7-ai.yuvharpaz.workers.dev';   // e.g. 'https://oct7-ai.<your-subdomain>.workers.dev'
 
     const DATA = 'https://raw.githubusercontent.com/yuval-harpaz/alarms/refs/heads/master/data/';
     const SITE = 'https://info.oct7database.com/';
