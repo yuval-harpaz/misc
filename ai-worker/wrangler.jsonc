@@ -1,0 +1,14 @@
+{
+  "name": "oct7-ai",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  "vars": {
+    "MODEL": "openai/gpt-6-luna",
+    "ALLOWED_ORIGINS": "https://info.oct7database.com"
+  },
+  // 20 calls a minute per visitor. One question takes about 2-4 calls.
+  "ratelimits": [
+    { "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
+  ]
+}

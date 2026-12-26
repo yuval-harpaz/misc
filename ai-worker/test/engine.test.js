@@ -1,0 +1,32 @@
+// node test/engine.test.js [path to alarms/data] -- checks the counting against the numbers in oct7database.md
+const fs = require('fs'), os = require('os'), path = require('path'), vm = require('vm');
+const src = path.join(__dirname, '../../docs/ai_chat.js');
+const mod = { exports: {} };
+vm.runInThisContext('(function(module){' + fs.readFileSync(src, 'utf8') + '\n})')(mod);
+const dir = process.argv[2] || path.join(os.homedir(), 'alarms/data');
+const load = f => mod.exports.parseCsv(fs.readFileSync(path.join(dir, f), 'utf8'));
+const run = mod.exports.makeEngine(load('oct7database.csv'), load('oct7database_additional.csv'), load('victims_relationship.csv'));
+const o9 = { date_to: '2023-10-09' };
+const n = (f, k = 'total') => run('count_people', f)[k], r = (f, k) => run('count_relatives', f)[k];
+const checks = [
+  ['dead', n({}), 2053], ['7 Oct', n({ date_to: '2023-10-07' }), 1193], ['7-9 Oct', n(o9), 1226],
+  ['7-9 Oct Gaza', n({ ...o9, fronts: ['Gaza'] }), 1219], ['soldiers 7-9', n({ ...o9, groups: ['soldier_on_duty'] }), 258],
+  ['on leave 7 Oct', n({ date_to: '2023-10-07', groups: ['soldier_on_leave'] }), 21],
+  ['civilians + leave 7-9', n({ ...o9, groups: ['civilian', 'soldier_on_leave'] }), 850],
+  ['under 18, 7 Oct', n({ date_to: '2023-10-07', age_max: 17 }), 39], ['under 18', n({ age_max: 17 }), 65],
+  ['soldiers hit in strip', n({ groups: ['soldier_on_duty'], event_place: 'רצועת עזה' }), 476],
+  ['captivity', n({ fate: 'killed_in_captivity' }), 42], ['bodies', n({ fate: 'body_kidnapped' }), 43],
+  ['kidnapped', n({ fate: 'kidnapped' }), 251], ['accidents', n({ groups: ['soldier_on_duty'], cause: ['תאונה'] }), 60],
+  ['friendly fire', n({ groups: ['soldier_on_duty'], cause: ['בשוגג', 'צה"ל'] }), 44],
+  ['sirens', n({ table: 'additional', cause: ['אזעקה'] }), 31], ['both tables', n({ table: 'both' }), 2095],
+  ['couples 7-9', r({ relation: 'couples', ...o9 }, 'pairs'), 92], ['couples', r({ relation: 'couples' }, 'pairs'), 99],
+  ['parents 7-9', r({ relation: 'parent_child', ...o9 }, 'parents'), 52], ['children 7-9', r({ relation: 'parent_child', ...o9 }, 'children'), 49],
+  ['minors 7-9', r({ relation: 'parent_child', ...o9, child_age_max: 17 }, 'children'), 22],
+  ['siblings', r({ relation: 'siblings' }, 'people'), 71], ['families 3+', r({ relation: 'families' }, 'families_with_3_or_more'), 44],
+];
+let bad = 0;
+checks.forEach(([name, got, want]) => { if (got !== want) { bad++; console.log('FAIL', name, 'got', got, 'expected', want); } });
+console.log(checks.length - bad + '/' + checks.length + ' passed (expected numbers are of 26 Dec 2026)');
+console.log(JSON.stringify(run('show_view', { page: 'map', ...o9, fronts: ['Gaza'], groups: ['soldier_on_duty'] })));
+console.log(JSON.stringify(run('show_view', { page: 'map', groups: ['soldier_on_leave'] })));
+process.exit(bad ? 1 : 0);
