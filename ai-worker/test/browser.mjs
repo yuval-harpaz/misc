@@ -128,6 +128,18 @@ async function fileTest() {
     for (let i = 0; i < 40 && !saved(); i++) await sleep(250);
     check('file: downloaded', !!saved(), saved());
 }
+async function nearTest() {
+    const p = await open('iron_swords_locations.html', 1200, 800, true);
+    check('near: button', await p.until(`!!document.getElementById('ai-open')`, 15));
+    await p.run(ask('מי נרצח או נחטף ליד כרמל גת?'));
+    check('near: answered', await p.until(answered, 40));
+    const text = await p.run(`document.getElementById('ai-log').innerText`);
+    check('near: names her mother', /כנרת/.test(text), '\n' + text.slice(-900));
+    await p.run(`[...document.querySelectorAll('#ai-log .ai-chip')].pop().click()`);
+    await sleep(2500);
+    check('near: map opened there', /center=31\.425/.test(decodeURIComponent(await p.run('location.search'))), await p.run('location.search'));
+    await p.shot('near_map.png');
+}
 async function offTest() {
     const p = await open('table.html', 1200, 800, false);
     await p.until(`document.readyState === 'complete'`, 15);
@@ -135,7 +147,7 @@ async function offTest() {
     check('no endpoint: no button', !(await p.run(`!!document.getElementById('ai-open')`)));
 }
 await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: out });
-await Promise.all([mapTest(), tableTest(), fileTest(), offTest()].map(t => t.catch(e => { bad++; console.log('FAIL', e.message); })));
+await Promise.all([mapTest(), tableTest(), fileTest(), nearTest(), offTest()].map(t => t.catch(e => { bad++; console.log('FAIL', e.message); })));
 check('no script errors', !errors.length, errors.slice(0, 3).join(' | '));
 clearTimeout(stop);
 chrome.kill();

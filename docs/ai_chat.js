@@ -136,7 +136,7 @@
         return d;
     }
 
-    function makeEngine(main, additional, relations) {
+    function makeEngine(main, additional, relations, getMap) {
         const byPid = new Map(main.map(p => [p.pid, p]));
         const clean = v => String(v).replace(/\.0$/, '').trim();
         const rel = new Map(relations.map(r => [clean(r.pid), r]));
@@ -309,21 +309,208 @@
             };
         }
 
-        const tools = { count_people, count_relatives, show_view, make_file };
+        /* Who was near whom, from the public map page and nothing else. Each person there has
+           an exact point, or only a neighbourhood (its addresses were not published), or only
+           the centre of a general place. Metres are given only between two points. Between the
+           centres of places the distance is in km, and rough. */
+        let map = null;
+        async function places() {
+            if (map) return map;
+            const m = await getMap();
+            const by = list => new Map(list.map(x => [x.name_he, x]));
+            return map = { people: new Map(m.people.map(p => [String(p.p), p])), circles: by(m.circles), areas: by(m.polygons) };
+        }
+        function position(p, m, atDeath) {
+            const area = name => ({ kind: 'area', name, ring: m.areas.get(name).ring.map(([lon, lat]) => [lat, lon]) });
+            const circle = name => {
+                const c = m.circles.get(name);
+                return !c || c.general ? null : { kind: 'place', name, at: [c.lat, c.lon] };
+            };
+            const event = p.red || p.blue ? { kind: p.ap ? 'place' : 'exact', name: p.loc, at: p.red || p.blue }
+                : p.poly ? area(p.poly) : p.circ ? circle(p.circ) : null;
+            if (!atDeath) return event;
+            if (p.white) return { kind: 'exact', name: p.dloc || p.loc, at: p.white };
+            if (p.dcirc) return circle(p.dcirc);
+            // Died where the event was, unless taken alive or a different place is written.
+            return p.dd && !p.s.startsWith('kidnapped') && (!p.dloc || p.dloc === p.loc) ? event : null;
+        }
+        function metres(a, b) {
+            const r = Math.PI / 180, x = (b[1] - a[1]) * r * Math.cos((a[0] + b[0]) / 2 * r), y = (b[0] - a[0]) * r;
+            return Math.hypot(x, y) * 6371000;
+        }
+        const about = d => d < 5 ? 0 : d < 1000 ? Math.max(10, Math.round(d / 10) * 10) : Math.round(d / 100) * 100;
+        // Metres from a point to a neighbourhood, 0 inside it.
+        function toArea(at, ring) {
+            const k = Math.cos(at[0] * Math.PI / 180), xy = ring.map(q => [(q[1] - at[1]) * k * 111195, (q[0] - at[0]) * 111195]);
+            let inside = false, best = Infinity;
+            for (let i = 1; i < xy.length; i++) {
+                const [ax, ay] = xy[i - 1], [bx, by] = xy[i], dx = bx - ax, dy = by - ay;
+                if ((ay > 0) !== (by > 0) && ax - ay * dx / dy > 0) inside = !inside;
+                const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+                best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+            }
+            return inside ? 0 : best;
+        }
+        const centre = x => x.at || [0, 1].map(i => x.ring.reduce((s, q) => s + q[i], 0) / x.ring.length);
+        const km = d => d < 1000 ? 'under 1' : String(Math.round(d / 1000));
+        const NEXT_PLACES = 3000;   // metres between centres: neighbouring towns are sometimes confused in the reports
+        const STRIP = 'רצועת עזה';
+        const STRIP_NOTE = 'Places in the Gaza Strip come from reports of the army or the families. They are sometimes inaccurate, or treat ' +
+            'neighbouring towns as one (for example Jabalia and Beit Lahia), and are corrected from time to time.';
+        // The csv says how precise a point is, where that was recorded.
+        const pointPrecision = p => /exact/i.test(p['Event location class']) ? 'exact point'
+            : p['Event location class'] ? 'approximate point (' + p['Event location class'].toLowerCase() + ')'
+            : p['סיבת המוות'] === 'רקטה' ? 'a point on the map, which may be only the neighbourhood that was hit'
+            : 'a point on the map, how precise is not recorded';
+        const PRECISION = {
+            exact: 'a point on the map', area: 'only the neighbourhood is known here, the exact address is not published',
+            place: 'only the general place is known, not where in it',
+        };
+
+        const NOVA = 'פסטיבל נובה';
+        const NOVA_NOTE = 'People whose place is only the Nova festival, with no exact point: it is likely that they died in the ' +
+            'vicinity, but some bodies may have been brought there from kilometres away. Always tell the user both parts of this.';
+
+        async function people_near(f) {
+            const find = (pid, name) => pid ? main.filter(p => p.pid === String(pid)) : name ? main.filter(p => nameMatches(p, name)) : [];
+            const pick = (pid, name) => {
+                const found = find(pid, name);
+                if (found.length === 1) return found[0];
+                return { error: found.length ? 'Several people match. Call again with the pid of the right one, or ask the user which.'
+                    : 'No one with this name or pid is in the main table. People of the additional table are not on the map.',
+                    people: found.slice(0, 10).map(p => ({ pid: p.pid, name: fullName(p), age: p.Age, event_date: p['Event date'], event_place: p['מקום האירוע'] })) };
+            };
+            // Around a person, or around a point the user gave.
+            const spotGiven = f.lat != null || f.lon != null ? [Number(f.lat), Number(f.lon)] : null;
+            if (spotGiven && !(spotGiven[0] > 20 && spotGiven[0] < 40 && spotGiven[1] > 25 && spotGiven[1] < 60)) {
+                return { error: 'Not a point on this map. Latitude comes first, for example 31.42, 34.49.' };
+            }
+            const who = spotGiven ? null : pick(f.pid, f.name);
+            if (who?.error) return who;
+            const m = await places(), atDeath = f.at === 'death';
+            const day = p => p[atDeath ? 'Death date' : 'Event date'];
+            const spot = p => m.people.has(p.pid) ? position(m.people.get(p.pid), m, atDeath) : null;
+            const place = p => p[atDeath ? 'מקום המוות' : 'מקום האירוע'];
+            const family = p => who && rel.has(p.pid) && rel.has(who.pid) && rel.get(p.pid).group === rel.get(who.pid).group;
+            const short = p => ({ pid: p.pid, name: fullName(p), age: p.Age, group: groupOf(p), status: p.Status, place: place(p),
+                                  ...(who && day(p) === day(who) ? {} : { date: day(p) }), ...(p !== who && family(p) ? { same_family: true } : {}) });
+            const me = who ? spot(who) : { kind: 'exact', at: spotGiven };
+            const out = { ...(who ? { person: short(who), date: day(who) } : { point: spotGiven.join(', ') }), compared: atDeath ? 'places of death' : 'places of the event (where killed, wounded or kidnapped)' };
+            if (!me) return { ...out, error: 'The map has no usable location for this person' + (atDeath ? ' at death.' : '.') };
+            const precision = (p, x) => x.kind === 'exact' && !atDeath ? pointPrecision(p) : PRECISION[x.kind];
+            if (who) out.precision = precision(who, me);
+            if (who && place(who).startsWith(STRIP)) out.strip_note = STRIP_NOTE;
+            if (me.kind === 'place' && me.name === NOVA) out.nova_note = NOVA_NOTE;
+
+            if (who && (f.other_pid || f.other_name)) {
+                const other = pick(f.other_pid, f.other_name);
+                if (other.error) return { ...out, ...other };
+                const it = spot(other);
+                if (it?.kind === 'place' && it.name === NOVA) out.nova_note = NOVA_NOTE;
+                out.other = { ...short(other), date: day(other), precision: it ? precision(other, it) : 'no usable location' };
+                if (place(other).startsWith(STRIP)) out.strip_note = STRIP_NOTE;
+                if (it && me.kind === 'exact' && it.kind === 'exact') out.metres_apart = about(metres(me.at, it.at));
+                else if (!it) out.distance = 'not known';
+                else if (it.name === me.name) out.distance = 'not known, but both are in: ' + me.name;
+                else out.rough_km_between_the_centres_of_the_places = km(metres(centre(me), centre(it)));
+                return out;
+            }
+
+            const radius = Math.max(10, Math.min(2000, Number(f.radius_m) || 100));
+            const near = [], unsure = [], beyond = [], next = {};
+            const nextTo = (p, it) => {
+                const d = metres(centre(me), centre(it));
+                if (d > NEXT_PLACES) return;
+                const at = it.kind === 'exact' ? place(p).split(';').slice(0, 2).join(';') : it.name;
+                const n = next[at] = next[at] || { place: at, d, people: 0, names: [] };
+                n.d = Math.min(n.d, d);
+                n.people++;
+                if (n.names.length < 5) n.names.push(fullName(p));
+            };
+            main.forEach(p => {
+                if (p === who || !(FATE[f.fate || 'any'] || FATE.any)(p.Status)) return;
+                if (who ? !f.any_date && day(p) !== day(who)
+                    : (f.date_from || f.date_to) && !inRange(day(p), f.date_from, f.date_to)) return;
+                const it = spot(p);
+                if (!it) return;
+                if (me.kind === 'exact' && it.kind === 'exact') {
+                    const d = metres(me.at, it.at);
+                    (d <= radius ? near : beyond).push([d, p]);
+                } else if (me.kind === 'area' || it.kind === 'area') {
+                    const [a, b] = me.kind === 'area' ? [me, it] : [it, me];
+                    if (b.kind === 'area' ? a.name === b.name : b.kind === 'exact' && toArea(b.at, a.ring) <= Math.min(radius, 100)) unsure.push(p);
+                } else if (!who) nextTo(p, it);
+                else if (it.name === me.name || it.name.startsWith(me.name + ';') || me.name.startsWith(it.name + ';')) unsure.push(p);
+                else nextTo(p, it);
+            });
+            near.sort((a, b) => a[0] - b[0]);
+            if (me.kind === 'exact') {
+                out.radius_m = radius;
+                out.within_radius = near.length;
+                out.at_the_same_point = near.filter(x => x[0] < 5).length;
+                out.people = near.slice(0, MAX_LIST).map(([d, p]) => ({ metres: about(d), ...short(p),
+                    ...(!atDeath && /^(approx|general)/i.test(p['Event location class']) ? { approximate_point: true } : {}) }));
+                if (!near.length) {
+                    out.nearest_outside_the_radius = beyond.sort((a, b) => a[0] - b[0]).slice(0, 8).map(([d, p]) => ({ metres: about(d), ...short(p) }));
+                }
+                if (near.length > MAX_LIST) out.people_cut = 'only the nearest ' + MAX_LIST + ' are listed';
+            }
+            out.same_area_total = unsure.length;   // distance unknown
+            if (unsure.length) out.same_area_people = unsure.slice(0, 20).map(short);
+            if (unsure.some(p => spot(p).name === NOVA)) out.nova_note = NOVA_NOTE;
+            if (unsure.length > 20) out.same_area_cut = 'There are ' + unsure.length + ' people. Only 20 of them are listed here, in no particular order.';
+            const places3 = Object.values(next).sort((a, b) => a.d - b.d);
+            if (places3.length) {
+                out.other_places_within_3_km = places3.slice(0, 8).map(({ d, ...x }) => ({ ...x, rough_km: km(d) }));
+                if (places3.some(x => x.place.startsWith(STRIP))) out.strip_note = STRIP_NOTE;
+            }
+            out.note = 'Near on the map ' + (f.any_date || !who ? '' : 'and on the same date ') + 'does not mean together: the hour is not known.';
+            const at = centre(me);
+            const q = new URLSearchParams({ level: 'marks', center: at.map(x => x.toFixed(5)).join(','), zoom: me.kind !== 'exact' || radius > 200 ? '16' : near.length ? '18' : '15' });
+            if (!who) {
+                if (f.date_from) q.set('from', f.date_from);
+                if (f.date_to) q.set('to', f.date_to);
+                if (atDeath) q.set('date', 'dd');
+            } else if (/^\d{4}-\d\d-\d\d$/.test(day(who)) && !f.any_date) {
+                q.set('from', day(who));
+                q.set('to', day(who));
+                if (atDeath) q.set('date', 'dd');
+            }
+            out.result = 'A button was shown to the user. It opens the map at this place.';
+            out.button = { page: 'map', query: q.toString(), place: true };
+            return out;
+        }
+
+        const tools = { count_people, count_relatives, show_view, make_file, people_near };
         return function run(name, args) {
             if (!Object.prototype.hasOwnProperty.call(tools, name)) return { error: 'unknown tool' };
-            try { return tools[name](args || {}); } catch (e) { return { error: String(e.message || e) }; }
+            const failed = e => ({ error: String(e.message || e) });
+            try {
+                const out = tools[name](args || {});
+                return out instanceof Promise ? out.catch(failed) : out;
+            } catch (e) { return failed(e); }
         };
     }
 
+    // The lists of people and places that are written inside the public map page.
+    function parseMap(html) {
+        const list = name => JSON.parse(new RegExp('const ' + name + ' = (\\[.*\\]);').exec(html)[1]);
+        return { people: list('PEOPLE'), circles: list('CIRCLES'), polygons: list('POLYGONS') };
+    }
+
     async function loadEngine() {
+        const getMap = async () => {   // about 1 MB, only when a question needs it
+            const r = await fetch(SITE + 'iron_swords_locations.html');
+            if (!r.ok) throw new Error('map ' + r.status);
+            return parseMap(await r.text());
+        };
         const get = async name => {
             const r = await fetch(DATA + name);
             if (!r.ok) throw new Error(name + ' ' + r.status);
             return parseCsv(await r.text());
         };
         return makeEngine(...await Promise.all(
-            ['oct7database.csv', 'oct7database_additional.csv', 'victims_relationship.csv'].map(get)));
+            ['oct7database.csv', 'oct7database_additional.csv', 'victims_relationship.csv'].map(get)), getMap);
     }
 
     // One question: asks, runs what is asked for, until there is an answer.
@@ -338,10 +525,11 @@
                 let args = {}, result;
                 try { args = JSON.parse(call.function.arguments || '{}'); }
                 catch { result = { error: 'arguments are not valid JSON' }; }
-                result = result || run(call.function.name, args);
+                result = result || await run(call.function.name, args);
                 if (result.button) {
-                    buttons.push(result.button);
-                    result = { result: result.result };
+                    const { button, ...rest } = result;
+                    buttons.push(button);
+                    result = rest;
                 }
                 messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
             }
@@ -492,7 +680,7 @@
     }
 
     if (typeof module !== 'undefined' && module.exports) {   // node, for the tests
-        module.exports = { parseCsv, makeEngine, converse, peopleFile };
+        module.exports = { parseCsv, parseMap, makeEngine, converse, peopleFile };
         return;
     }
 
@@ -629,7 +817,7 @@
     }
 
     function viewButton(b) {
-        const text = (b.page === 'map' ? T.map : T.table) + ' (' + b.shown + ')';
+        const text = (b.page === 'map' ? T.map : T.table) + (b.place ? '' : ' (' + b.shown + ')');
         return el('button', { type: 'button', className: 'ai-chip', textContent: text, onclick: () => {
             const pid = new URLSearchParams(b.query).get('pid');
             if (b.page === 'map' && isMap && !pid) {

@@ -49,6 +49,7 @@ To turn it off: empty `ENDPOINT` and push, or at once with `npx wrangler delete`
 ```
 node test/engine.test.js      # counting, against the numbers in oct7database.md (they change with the data)
 python3 test/xlsx.test.py      # builds Excel files and compares them with the csv (needs openpyxl)
+python3 test/near.test.py      # who was near whom, compared with a separate calculation from the map page
 node test/worker.test.mjs     # what the Worker refuses
 bash test/ask.sh              # real questions to the real model, key from ORout in ~/.profile
 bash test/ask.sh "שאלה"

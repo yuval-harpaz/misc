@@ -11,10 +11,11 @@ const here = import.meta.dirname;
 const mod = { exports: {} };
 const source = fs.readFileSync(path.join(here, '../../docs/ai_chat.js'), 'utf8');
 vm.runInThisContext('(function (module) {' + source + '\n})')(mod);
-const { parseCsv, makeEngine, converse } = mod.exports;
+const { parseCsv, parseMap, makeEngine, converse } = mod.exports;
 const load = f => parseCsv(fs.readFileSync(path.join(os.homedir(), 'alarms/data', f), 'utf8'));
 const engine = makeEngine(load('oct7database.csv'), load('oct7database_additional.csv'),
-    load('victims_relationship.csv'));
+    load('victims_relationship.csv'),
+    async () => parseMap(fs.readFileSync(path.join(here, '../../docs/iron_swords_locations.html'), 'utf8')));
 
 const args = process.argv.slice(2);
 const at = args.indexOf('--model');
@@ -49,9 +50,9 @@ for (const q of questions) {
         cost += d.usage?.cost || 0;
         return d.message;
     };
-    const run = (name, x) => {
-        const out = engine(name, x);
-        calls.push('  - ' + name + JSON.stringify(x) + ' -> ' + (out.total ?? out.pairs ?? ''));
+    const run = async (name, x) => {
+        const out = await engine(name, x);
+        calls.push('  - ' + name + JSON.stringify(x) + ' -> ' + (out.total ?? out.pairs ?? out.metres_apart ?? out.within_radius ?? out.error ?? ''));
         return out;
     };
     console.log('\n### ' + q);

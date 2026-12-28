@@ -1,0 +1,78 @@
+"""Checks people_near against a separate calculation (shapely, haversine) on the public map page. Needs shapely."""
+import json, math, os, re, subprocess, sys
+from shapely.geometry import Point, Polygon
+
+here = os.path.dirname(os.path.abspath(__file__))
+html = open(os.path.join(here, '../../docs/iron_swords_locations.html'), encoding='utf-8').read()
+get = lambda name: json.loads(re.search(r'const ' + name + r' = (\[.*\]);', html).group(1))
+people = get('PEOPLE')
+rings = {g['name_he']: g['ring'] for g in get('POLYGONS')}
+point = lambda p: None if p.get('ap') else p.get('red') or p.get('blue')
+
+def metres(a, b):
+    f1, f2, dl = math.radians(a[0]), math.radians(b[0]), math.radians(b[1] - a[1])
+    h = math.sin((f2 - f1) / 2) ** 2 + math.cos(f1) * math.cos(f2) * math.sin(dl / 2) ** 2
+    return 2 * 6371000 * math.asin(math.sqrt(h))
+
+def ring_metres(at, ring):
+    k = math.cos(math.radians(at[0])) * 111195
+    return Polygon([((x - at[1]) * k, (y - at[0]) * 111195) for x, y in ring]).distance(Point(0, 0))
+
+sample = [p for p in people if point(p)][::12] + [p for p in people if 'poly' in p][::4]
+RADIUS = 80
+result = json.loads(subprocess.run(['node', os.path.join(here, 'near.test.mjs'),
+    json.dumps([{'pid': p['p'], 'radius_m': RADIUS} for p in sample])], check=True, capture_output=True, text=True).stdout)
+bad = 0
+for p, r in zip(sample, result):
+    same = [q for q in people if q is not p and q['d'] == p['d']]
+    if point(p):
+        want = sorted(metres(point(p), point(q)) for q in same if point(q))
+        want = sum(d <= RADIUS for d in want)
+        area = sum('poly' in q and not point(q) and ring_metres(point(p), rings[q['poly']]) <= RADIUS for q in same)
+        got = (r['within_radius'], r['same_area_total'])
+        # people known only to a general place of the same name are added to the second number
+        ok = got[0] == want and got[1] >= area
+    else:
+        area = sum(q.get('poly') == p['poly'] or bool(point(q)) and ring_metres(point(q), rings[p['poly']]) <= RADIUS for q in same)
+        ok = r['same_area_total'] == area and 'people' not in r and 'metres' not in json.dumps(r)
+    if not ok:
+        bad += 1
+        print('FAIL', p['p'], r.get('within_radius'), r.get('same_area_total'))
+# The same from coordinates, all dates
+spots = [point(p) for p in sample if point(p)][::10] + [[31.26295, 34.397678]]
+result = json.loads(subprocess.run(['node', os.path.join(here, 'near.test.mjs'),
+    json.dumps([{'lat': s[0], 'lon': s[1]} for s in spots])], check=True, capture_output=True, text=True).stdout)
+for s, r in zip(spots, result):
+    want = sorted(metres(s, point(q)) for q in people if point(q))
+    inside = sum(d <= 100 for d in want)
+    ok = r['within_radius'] == inside and (inside or abs(r['nearest_outside_the_radius'][0]['metres'] - want[0]) <= 6)
+    bad += not ok
+    if not ok:
+        print('FAIL', s, r['within_radius'], inside)
+sample += spots
+# People known only to a town: neighbouring towns must be offered, in km and never in metres
+circles = {c['name_he']: c for c in get('CIRCLES')}
+towns = [p for p in people if 'circ' in p and not circles[p['circ']].get('general')][::6]
+result = json.loads(subprocess.run(['node', os.path.join(here, 'near.test.mjs'),
+    json.dumps([{'pid': p['p']} for p in towns])], check=True, capture_output=True, text=True).stdout)
+def centre(p):
+    c = circles.get(p.get('circ'), {})
+    return point(p) or ('circ' in p and not c.get('general') and [c['lat'], c['lon']]) or None
+for p, r in zip(towns, result):
+    related = lambda q: any(a == b or a.startswith(b + ';') or b.startswith(a + ';') for a, b in [(p['circ'], q.get('circ') or q['loc'])])
+    want = sum(q is not p and q['d'] == p['d'] and 'poly' not in q and not q.get('ap') and bool(centre(q)) and not related(q)
+               and metres(centre(p), centre(q)) <= 3000 for q in people)
+    got = sum(x['people'] for x in r.get('other_places_within_3_km', []))
+    ok = 'people' not in r and '"metres' not in json.dumps(r) and (got == want or len(r.get('other_places_within_3_km', [])) == 8)
+    bad += not ok
+    if not ok:
+        print('FAIL town', p['p'], p['circ'], got, want)
+sample += towns
+nova = [p for p in people if p.get('circ') == 'פסטיבל נובה']
+result = json.loads(subprocess.run(['node', os.path.join(here, 'near.test.mjs'),
+    json.dumps([{'pid': p['p']} for p in nova])], check=True, capture_output=True, text=True).stdout)
+if len(nova) != 16 or not all('nova_note' in r for r in result):
+    bad += 1
+    print('FAIL nova', len(nova))
+print(len(sample) - bad, 'of', len(sample), 'people and points agree')
+sys.exit(bool(bad))
