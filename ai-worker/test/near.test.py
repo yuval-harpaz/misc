@@ -50,6 +50,21 @@ for s, r in zip(spots, result):
     if not ok:
         print('FAIL', s, r['within_radius'], inside)
 sample += spots
+# Around a place by its name, in several wordings, and names that must be refused as too wide or unknown
+yellow = [p for p in people if p['loc'] == 'פסטיבל נובה; מכולות צהובות']
+want = sum(bool(point(q)) and min(metres(point(y), point(q)) for y in yellow) <= 100 for q in people)
+names = ['המכולות הצהובות', 'ליד המכולות הצהובות', 'מכולות צהובות', 'yellow containers']
+result = json.loads(subprocess.run(['node', os.path.join(here, 'near.test.mjs'),
+    json.dumps([{'place': n} for n in names + ['בארי', 'מגדל אייפל']])], check=True, capture_output=True, text=True).stdout)
+for n, r in zip(names, result):
+    ok = r.get('within_radius') == want and sum(x['people'] for x in r['by_place']) == want
+    bad += not ok
+    if not ok:
+        print('FAIL place', n, want, str(r)[:300])
+if not all('error' in r for r in result[len(names):]):
+    bad += 1
+    print('FAIL: a place that is too wide or unknown was accepted')
+sample += names + ['', '']
 # People known only to a town: neighbouring towns must be offered, in km and never in metres
 circles = {c['name_he']: c for c in get('CIRCLES')}
 towns = [p for p in people if 'circ' in p and not circles[p['circ']].get('general')][::6]

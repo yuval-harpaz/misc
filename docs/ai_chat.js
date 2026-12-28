@@ -367,9 +367,37 @@
             place: 'only the general place is known, not where in it',
         };
 
+        // Words of a place are compared without prefixes: המכולות, למכולות and מכולות are the same.
+        const BESIDE = /^(סמוך|בסמוך|ליד|בקרבת|מול|near|next|beside|by|close|to|at|the|of|in)$/;
+        const words = s => spelling(s).split(/[^\p{L}\p{N}"']+/u).filter(w => w && !BESIDE.test(w));
+        const sameWord = (a, b) => {
+            const [s, l] = a.length < b.length ? [a, b] : [b, a];
+            return s === l || s.length > 2 && l.endsWith(s) && /^[הלבמושכ]{1,2}$/.test(l.slice(0, l.length - s.length));
+        };
+        // The points of the place with this name. Places written as "near" it are only used if there is no other.
+        function placeAnchor(text, m, atDeath) {
+            const wanted = words(text), found = [];
+            if (!wanted.length) return { error: 'No place was given.' };
+            m.people.forEach(p => {
+                const name = atDeath ? p.dloc || p.loc : p.loc, english = atDeath ? p.dloce || p.loce : p.loce;
+                if (![name, english].some(n => { const has = words(n || ''); return wanted.every(w => has.some(h => sameWord(w, h))); })) return;
+                const it = position(p, m, atDeath);
+                found.push({ name, at: it?.kind === 'exact' ? it.at : null, beside: spelling(name).split(/[\s;]+/).some(w => /^(ב?סמוך|ליד|בקרבת|מול)$/.test(w)) });
+            });
+            const names = [...new Set(found.map(x => x.name))];
+            if (!found.length) return { error: 'No place on the map has this name. Try fewer words or another spelling, or count_people with event_place.' };
+            const points = found.filter(x => x.at), itself = points.filter(x => !x.beside), use = itself.length ? itself : points;
+            if (!use.length) return { error: 'Only the general area of this place is known, so no distance can be measured. Use count_people with event_place.', places: names.slice(0, 15) };
+            const at = [...new Map(use.map(x => [x.at.join(), x.at])).values()];
+            if (at.some(a => metres(at[0], a) > 400)) {
+                return { error: 'This name covers a whole community or several places. For everyone in it use count_people with event_place. For distances call again with one of these places.', places: names.slice(0, 25) };
+            }
+            return { at, names: [...new Set(use.map(x => x.name))] };
+        }
+
         const NOVA = 'פסטיבל נובה';
         const NOVA_NOTE = 'People whose place is only the Nova festival, with no exact point: it is likely that they died in the ' +
-            'vicinity, but some bodies may have been brought there from kilometres away. Always tell the user both parts of this.';
+            'vicinity, but some bodies may have been brought there from kilometres away. They are not among the people counted within the radius. Always tell the user both parts of this.';
 
         async function people_near(f) {
             const find = (pid, name) => pid ? main.filter(p => p.pid === String(pid)) : name ? main.filter(p => nameMatches(p, name)) : [];
@@ -380,22 +408,25 @@
                     : 'No one with this name or pid is in the main table. People of the additional table are not on the map.',
                     people: found.slice(0, 10).map(p => ({ pid: p.pid, name: fullName(p), age: p.Age, event_date: p['Event date'], event_place: p['מקום האירוע'] })) };
             };
-            // Around a person, or around a point the user gave.
+            // Around a person, a point the user gave, or a place by its name.
             const spotGiven = f.lat != null || f.lon != null ? [Number(f.lat), Number(f.lon)] : null;
             if (spotGiven && !(spotGiven[0] > 20 && spotGiven[0] < 40 && spotGiven[1] > 25 && spotGiven[1] < 60)) {
                 return { error: 'Not a point on this map. Latitude comes first, for example 31.42, 34.49.' };
             }
-            const who = spotGiven ? null : pick(f.pid, f.name);
-            if (who?.error) return who;
             const m = await places(), atDeath = f.at === 'death';
+            const anchor = spotGiven || !f.place ? null : placeAnchor(f.place, m, atDeath);
+            if (anchor?.error) return anchor;
+            const who = spotGiven || anchor ? null : pick(f.pid, f.name);
+            if (who?.error) return who;
             const day = p => p[atDeath ? 'Death date' : 'Event date'];
             const spot = p => m.people.has(p.pid) ? position(m.people.get(p.pid), m, atDeath) : null;
             const place = p => p[atDeath ? 'מקום המוות' : 'מקום האירוע'];
             const family = p => who && rel.has(p.pid) && rel.has(who.pid) && rel.get(p.pid).group === rel.get(who.pid).group;
             const short = p => ({ pid: p.pid, name: fullName(p), age: p.Age, group: groupOf(p), status: p.Status, place: place(p),
                                   ...(who && day(p) === day(who) ? {} : { date: day(p) }), ...(p !== who && family(p) ? { same_family: true } : {}) });
-            const me = who ? spot(who) : { kind: 'exact', at: spotGiven };
-            const out = { ...(who ? { person: short(who), date: day(who) } : { point: spotGiven.join(', ') }), compared: atDeath ? 'places of death' : 'places of the event (where killed, wounded or kidnapped)' };
+            const me = who ? spot(who) : { kind: 'exact', at: spotGiven || [0, 1].map(i => anchor.at.reduce((s, a) => s + a[i], 0) / anchor.at.length) };
+            const from = anchor ? anchor.at : [me?.at];
+            const out = { ...(who ? { person: short(who), date: day(who) } : anchor ? { around: anchor.names } : { point: spotGiven.join(', ') }), compared: atDeath ? 'places of death' : 'places of the event (where killed, wounded or kidnapped)' };
             if (!me) return { ...out, error: 'The map has no usable location for this person' + (atDeath ? ' at death.' : '.') };
             const precision = (p, x) => x.kind === 'exact' && !atDeath ? pointPrecision(p) : PRECISION[x.kind];
             if (who) out.precision = precision(who, me);
@@ -434,7 +465,7 @@
                 const it = spot(p);
                 if (!it) return;
                 if (me.kind === 'exact' && it.kind === 'exact') {
-                    const d = metres(me.at, it.at);
+                    const d = Math.min(...from.map(a => metres(a, it.at)));
                     (d <= radius ? near : beyond).push([d, p]);
                 } else if (me.kind === 'area' || it.kind === 'area') {
                     const [a, b] = me.kind === 'area' ? [me, it] : [it, me];
@@ -448,6 +479,14 @@
                 out.radius_m = radius;
                 out.within_radius = near.length;
                 out.at_the_same_point = near.filter(x => x[0] < 5).length;
+                const by = {};
+                near.forEach(([d, p]) => { const n = by[place(p)] = by[place(p)] || { place: place(p), people: 0, metres_from: about(d), names: [],
+                    ...(place(p) === NOVA ? { note: 'these have a point on the map, only without a more specific name' } : {}) };
+                    n.people++; if (n.names.length < 20) n.names.push(fullName(p)); });
+                const groups = {};
+                near.forEach(([, p]) => { const g = groupOf(p); groups[g] = (groups[g] || 0) + 1; });
+                out.by_group = groups;
+                out.by_place = Object.values(by).slice(0, 15);
                 out.people = near.slice(0, MAX_LIST).map(([d, p]) => ({ metres: about(d), ...short(p),
                     ...(!atDeath && /^(approx|general)/i.test(p['Event location class']) ? { approximate_point: true } : {}) }));
                 if (!near.length) {
@@ -463,6 +502,7 @@
             if (places3.length) {
                 out.other_places_within_3_km = places3.slice(0, 8).map(({ d, ...x }) => ({ ...x, rough_km: km(d) }));
                 if (places3.some(x => x.place.startsWith(STRIP))) out.strip_note = STRIP_NOTE;
+                if (places3.some(x => x.place === NOVA)) out.nova_note = NOVA_NOTE;
             }
             out.note = 'Near on the map ' + (f.any_date || !who ? '' : 'and on the same date ') + 'does not mean together: the hour is not known.';
             const at = centre(me);
