@@ -50,6 +50,15 @@ for s, r in zip(spots, result):
     if not ok:
         print('FAIL', s, r['within_radius'], inside)
 sample += spots
+# Coordinates: the point of the public map for those who have one, nothing for the others
+everyone = [p for p in people if 'poly' in p or 'circ' in p] + [p for p in people if point(p)][::12]
+result = json.loads(subprocess.run(['node', os.path.join(here, 'near.test.mjs'),
+    json.dumps([{'pid': p['p']} for p in everyone])], check=True, capture_output=True, text=True).stdout)
+for p, r in zip(everyone, result):
+    want = ', '.join(str(x) for x in point(p)) if point(p) else None
+    if r.get('coordinates') != want:
+        bad += 1
+        print('FAIL coordinates', p['p'], r.get('coordinates'), want)
 # Around a place by its name, in several wordings, and names that must be refused as too wide or unknown
 yellow = [p for p in people if p['loc'] == 'פסטיבל נובה; מכולות צהובות']
 want = sum(bool(point(q)) and min(metres(point(y), point(q)) for y in yellow) <= 100 for q in people)

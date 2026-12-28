@@ -430,6 +430,13 @@
             if (!me) return { ...out, error: 'The map has no usable location for this person' + (atDeath ? ' at death.' : '.') };
             const precision = (p, x) => x.kind === 'exact' && !atDeath ? pointPrecision(p) : PRECISION[x.kind];
             if (who) out.precision = precision(who, me);
+            // Only a point that the public map itself shows. A neighbourhood or a general place has none.
+            const coordinates = x => {
+                const shown = x && x.at && (x.kind === 'exact' || x.name !== NOVA && !m.circles.has(x.name)) ? x.at : null;
+                return shown ? { coordinates: shown.join(', ') } : {};
+            };
+            if (who) Object.assign(out, coordinates(me));
+            else if (anchor) out.coordinates = anchor.at.slice(0, 5).map(a => a.join(', '));
             if (who && place(who).startsWith(STRIP)) out.strip_note = STRIP_NOTE;
             if (me.kind === 'place' && me.name === NOVA) out.nova_note = NOVA_NOTE;
 
@@ -438,7 +445,7 @@
                 if (other.error) return { ...out, ...other };
                 const it = spot(other);
                 if (it?.kind === 'place' && it.name === NOVA) out.nova_note = NOVA_NOTE;
-                out.other = { ...short(other), date: day(other), precision: it ? precision(other, it) : 'no usable location' };
+                out.other = { ...short(other), ...coordinates(it), date: day(other), precision: it ? precision(other, it) : 'no usable location' };
                 if (place(other).startsWith(STRIP)) out.strip_note = STRIP_NOTE;
                 if (it && me.kind === 'exact' && it.kind === 'exact') out.metres_apart = about(metres(me.at, it.at));
                 else if (!it) out.distance = 'not known';
@@ -506,7 +513,7 @@
             }
             out.note = 'Near on the map ' + (f.any_date || !who ? '' : 'and on the same date ') + 'does not mean together: the hour is not known.';
             const at = centre(me);
-            const q = new URLSearchParams({ level: 'marks', center: at.map(x => x.toFixed(5)).join(','), zoom: me.kind !== 'exact' || radius > 200 ? '16' : near.length ? '18' : '15' });
+            const q = new URLSearchParams({ level: 'marks', center: at.map(x => x.toFixed(5)).join(','), zoom: '17' });   // from 17 the map shows every name
             if (!who) {
                 if (f.date_from) q.set('from', f.date_from);
                 if (f.date_to) q.set('to', f.date_to);

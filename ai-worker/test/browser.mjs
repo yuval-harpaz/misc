@@ -138,6 +138,7 @@ async function nearTest() {
     await p.run(`[...document.querySelectorAll('#ai-log .ai-chip')].pop().click()`);
     await sleep(2500);
     check('near: map opened there', /center=31\.425/.test(decodeURIComponent(await p.run('location.search'))), await p.run('location.search'));
+    check('near: zoom 17', /zoom=17/.test(await p.run('location.search')));
     await p.shot('near_map.png');
 }
 async function offTest() {

@@ -86,7 +86,7 @@ const TOOLS = [
   },
   {
     name: 'people_near',
-    description: 'Who was killed or kidnapped near a person, near a named place (a shelter, a clinic, a bar at Nova...) or near coordinates, nearest first, or how far two people were from each other. Uses the locations on the public map. Also shows a button that opens the map there.',
+    description: 'Who was killed or kidnapped near a person, near a named place (a shelter, a clinic, a bar at Nova...) or near coordinates, nearest first, or how far two people were from each other, or the coordinates of a person or a place. Uses the locations on the public map. Also shows a button that opens the map there.',
     parameters: {
       type: 'object',
       properties: {
@@ -125,7 +125,8 @@ FILES
 WHO WAS NEAR WHOM
 - Use people_near. Say "near" or "at the same place according to the map", never that they were together, saw each other, or were killed in the same incident: the hour and the circumstances are not known. Say which date and radius were used.
 - Distances are approximate. Give one only if the tool gave it. Not every point is exact: if precision or approximate_point says so, tell the user. Kilometres are between the centres of towns or neighbourhoods, so call them rough. people are within the radius; same_area_people are only known to be in the same neighbourhood or place: list them separately and say that the distance is unknown. Their number is same_area_total, not the length of the list. When the person has no exact point, do not mention a radius.
-- When only the neighbourhood is known, the address was not published, for privacy. Never guess or narrow down a home or an address, and do not give the coordinates of a person.
+- When only the neighbourhood is known, the address was not published, for privacy. Never guess or narrow down a home or an address.
+- Asked for the coordinates of a person or a place: call people_near and give the coordinates exactly as in the result (latitude, longitude), with the precision. They are public on the map. If the result has none, say that only the neighbourhood or the general place is published, and give no numbers. Do not offer coordinates when not asked.
 - Asked who was killed near, next to or around a specific place: use people_near with place, even if you do not know the place. Do not use count_people for it: a name search misses people whose place is written under another name a few metres away. Asked who was killed in a community or in the place itself: count_people with event_place.
 - For a place or a point, give the total within the radius first and then go by by_place, which covers everyone: how many in the place itself, how many beside it, and how many at each other place around, with the distance. Asked who: write all the names of the place itself and of the places written as beside it, grouped by place, even if they are more than 12; for the other places give the number and the distance, and offer their names. If by_group has more than civilians and people off duty, say הרוגים or killed for the total, not נרצחו.
 - The user may give coordinates: use lat and lon. All dates are included unless the user limits them, so say the dates. If no one is within the radius, say so, then name the nearest ones with their distance.
