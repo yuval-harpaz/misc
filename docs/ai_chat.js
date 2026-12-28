@@ -357,13 +357,9 @@
         const STRIP = 'רצועת עזה';
         const STRIP_NOTE = 'Places in the Gaza Strip come from reports of the army or the families. They are sometimes inaccurate, or treat ' +
             'neighbouring towns as one (for example Jabalia and Beit Lahia), and are corrected from time to time.';
-        // The csv says how precise a point is, where that was recorded.
-        const pointPrecision = p => /exact/i.test(p['Event location class']) ? 'exact point'
-            : p['Event location class'] ? 'approximate point (' + p['Event location class'].toLowerCase() + ')'
-            : p['סיבת המוות'] === 'רקטה' ? 'a point on the map, which may be only the neighbourhood that was hit'
-            : 'a point on the map, how precise is not recorded';
+        // How precise a place is, is taken from the map alone. The csv column Event location class is less reliable.
         const PRECISION = {
-            exact: 'a point on the map', area: 'only the neighbourhood is known here, the exact address is not published',
+            exact: 'exact, according to the map', area: 'only the neighbourhood is known here, the exact address is not published',
             place: 'only the general place is known, not where in it',
         };
 
@@ -428,8 +424,7 @@
             const from = anchor ? anchor.at : [me?.at];
             const out = { ...(who ? { person: short(who), date: day(who) } : anchor ? { around: anchor.names } : { point: spotGiven.join(', ') }), compared: atDeath ? 'places of death' : 'places of the event (where killed, wounded or kidnapped)' };
             if (!me) return { ...out, error: 'The map has no usable location for this person' + (atDeath ? ' at death.' : '.') };
-            const precision = (p, x) => x.kind === 'exact' && !atDeath ? pointPrecision(p) : PRECISION[x.kind];
-            if (who) out.precision = precision(who, me);
+            if (who) out.precision = PRECISION[me.kind];
             // Only a point that the public map itself shows. A neighbourhood or a general place has none.
             const coordinates = x => {
                 const shown = x && x.at && (x.kind === 'exact' || x.name !== NOVA && !m.circles.has(x.name)) ? x.at : null;
@@ -445,7 +440,7 @@
                 if (other.error) return { ...out, ...other };
                 const it = spot(other);
                 if (it?.kind === 'place' && it.name === NOVA) out.nova_note = NOVA_NOTE;
-                out.other = { ...short(other), ...coordinates(it), date: day(other), precision: it ? precision(other, it) : 'no usable location' };
+                out.other = { ...short(other), ...coordinates(it), date: day(other), precision: it ? PRECISION[it.kind] : 'no usable location' };
                 if (place(other).startsWith(STRIP)) out.strip_note = STRIP_NOTE;
                 if (it && me.kind === 'exact' && it.kind === 'exact') out.metres_apart = about(metres(me.at, it.at));
                 else if (!it) out.distance = 'not known';
@@ -494,8 +489,7 @@
                 near.forEach(([, p]) => { const g = groupOf(p); groups[g] = (groups[g] || 0) + 1; });
                 out.by_group = groups;
                 out.by_place = Object.values(by).slice(0, 15);
-                out.people = near.slice(0, MAX_LIST).map(([d, p]) => ({ metres: about(d), ...short(p),
-                    ...(!atDeath && /^(approx|general)/i.test(p['Event location class']) ? { approximate_point: true } : {}) }));
+                out.people = near.slice(0, MAX_LIST).map(([d, p]) => ({ metres: about(d), ...short(p) }));
                 if (!near.length) {
                     out.nearest_outside_the_radius = beyond.sort((a, b) => a[0] - b[0]).slice(0, 8).map(([d, p]) => ({ metres: about(d), ...short(p) }));
                 }
