@@ -82,6 +82,8 @@
     const fullName = p => [p['שם פרטי'], p['שם נוסף'], p['שם משפחה']].filter(Boolean).join(' ');
     const englishName = p => [p['first name'], p['middle name'], p['last name']].filter(Boolean).join(' ');
 
+    const bothNames = p => fullName(p) + ' | ' + englishName(p);   // the answer uses the one of its language
+
     // ויינשטיין, ווינשטיין and וינשטיין are one name.
     const spelling = s => norm(s).replace(/ו+/g, 'ו').replace(/י+/g, 'י');
 
@@ -137,6 +139,12 @@
         ...Object.fromEntries(['122', '192', '193', '878'].map(pid => [pid, 'killed by IDF shelling'])),
     };
 
+    // "א או ב" and "א \\ ב": the evidence left two possible causes. In doubt when only one of them was asked about.
+    const inDoubt = (p, causes) => {
+        const options = p['סיבת המוות'].split(/\s+(?:או|\\)\s+/);
+        return options.length > 1 && !options.every(o => causes.some(c => norm(o).includes(norm(c))));
+    };
+
     const NONE = '(not recorded)';
     const GROUP_BY = {
         front: p => p.front, group: groupOf, status: p => p.Status,
@@ -169,13 +177,25 @@
             : table === 'both' ? main.concat(additional) : main;
 
         function count_people(f) {
-            const found = pool(f.table).filter(p => matches(p, f));
+            const captivity = f.fate === 'killed_in_captivity';   // how they died is told for each of them, doubts too
+            let found = pool(f.table).filter(p => matches(p, f)), doubt = [];
+            if (f.cause?.length && !captivity) {
+                doubt = found.filter(p => inDoubt(p, f.cause));
+                found = found.filter(p => !doubt.includes(p));
+            }
             const out = { total: found.length };
+            if (doubt.length) {
+                const causes = {};
+                doubt.forEach(p => { const c = p['סיבת המוות'].replace(/\s+\\\s+/, ' או '); causes[c] = (causes[c] || 0) + 1; });
+                out.in_doubt_not_in_total = { people: doubt.length, causes };
+                out.doubt_note = 'For these the evidence left two possible causes, and it is not known which. Give the total, then say that there are ' +
+                    doubt.length + ' more in doubt, and between what.';
+                if (f.list || f.name || f.pid) out.in_doubt_not_in_total.list = doubt.slice(0, MAX_LIST).map(describe);
+            }
             if (f.table === 'both') {
                 out.in_main_table = found.filter(p => byPid.has(p.pid)).length;
                 out.in_additional_table = found.length - out.in_main_table;
             }
-            const captivity = f.fate === 'killed_in_captivity';
             if (captivity && found.length) {
                 const how = out.how_they_died = {};
                 found.forEach(p => { const k = howInCaptivity(p); how[k] = (how[k] || 0) + 1; });
@@ -334,7 +354,9 @@
             }
             const people = pool(f.table).filter(p => matches(p, f));
             if (!people.length) return { error: 'No one matches, no button was shown.' };
+            const doubt = f.cause?.length ? people.filter(p => inDoubt(p, f.cause)).length : 0;
             return {
+                ...(doubt ? { in_doubt: doubt + ' of them have two possible causes of death, written in the file. Say so.' } : {}),
                 result: 'A download button was shown to the user: an Excel file with all ' + people.length + ' people, one per row.',
                 button: { file: true, filters: f, people, shown: people.length },
             };
@@ -451,7 +473,7 @@
             const spot = p => m.people.has(p.pid) ? position(m.people.get(p.pid), m, atDeath) : null;
             const place = p => p[atDeath ? 'מקום המוות' : 'מקום האירוע'];
             const family = p => who && rel.has(p.pid) && rel.has(who.pid) && rel.get(p.pid).group === rel.get(who.pid).group;
-            const short = p => ({ pid: p.pid, name: fullName(p), age: p.Age, group: groupOf(p), status: p.Status, place: place(p),
+            const short = p => ({ pid: p.pid, name: bothNames(p), age: p.Age, group: groupOf(p), status: p.Status, place: place(p),
                                   ...(who && day(p) === day(who) ? {} : { date: day(p) }), ...(p !== who && family(p) ? { same_family: true } : {}) });
             const me = who ? spot(who) : { kind: 'exact', at: spotGiven || [0, 1].map(i => anchor.at.reduce((s, a) => s + a[i], 0) / anchor.at.length) };
             const from = anchor ? anchor.at : [me?.at];
@@ -493,7 +515,7 @@
                 const n = next[at] = next[at] || { place: at, d, people: 0, names: [] };
                 n.d = Math.min(n.d, d);
                 n.people++;
-                if (n.names.length < 5) n.names.push(fullName(p));
+                if (n.names.length < 5) n.names.push(bothNames(p));
             };
             main.forEach(p => {
                 if (p === who || !(FATE[f.fate || 'any'] || FATE.any)(p.Status)) return;
@@ -519,7 +541,9 @@
             near.sort((a, b) => a[0] - b[0]);
             if (me.kind === 'exact') {
                 out.radius_m = radius;
-                if (!given) out.radius_was_not_given = 'The usual ' + NEAR + ' metres were used. If the user asked who was near, answer, then ask if they want 2 km or another distance.';
+                // The model sometimes writes the usual 100 metres itself, so this is said then too.
+                if (radius === NEAR) out.usual_radius = 'These are the usual ' + NEAR + ' metres. Unless the user named this distance or asked only for coordinates: ' +
+                    'if they asked who, write the names, and let the one closing question be whether they want 2 km or another distance (not whether they want more names).';
                 out.within_radius = near.length + inside.length;
                 if (inside.length) out.of_them_known_only_to_a_neighbourhood = inside.length;
                 out.at_the_same_point = near.filter(x => x[0] < 5).length;
@@ -532,7 +556,7 @@
                     const at = towns ? parts.slice(0, /^(רצועת עזה|דרום לבנון)$/.test(parts[0]) ? 2 : 1).join('; ') : place(p);
                     const n = by[at] = by[at] || { place: at, people: 0, metres_from: about(d), names: [],
                         ...(at === NOVA && !towns ? { note: 'these have a point on the map, only without a more specific name' } : {}) };
-                    n.people++; if (n.names.length < most) n.names.push(fullName(p));
+                    n.people++; if (n.names.length < most) n.names.push(bothNames(p));
                 });
                 const groups = {};
                 all.forEach(([, p]) => { const g = groupOf(p); groups[g] = (groups[g] || 0) + 1; });
@@ -568,6 +592,7 @@
                 if (places3.some(x => x.place.startsWith(STRIP))) out.strip_note = STRIP_NOTE;
                 if (places3.some(x => x.place === NOVA)) out.nova_note = NOVA_NOTE;
             }
+            out.names_note = 'Every name is written in Hebrew | English. Write only the one of the language of your answer.';
             out.note = 'Near on the map ' + (f.any_date || !who ? '' : 'and on the same date ') + 'does not mean together: the hour is not known.';
             const at = centre(me);
             // From 17 the map shows every name. A wider radius is fitted into about 600 pixels.
@@ -621,10 +646,22 @@
 
     // One question: asks, runs what is asked for, until there is an answer.
     // messages is the conversation, and grows in place.
+    // The usual 100 metres are only a guess of what "near" means. The model often forgets to ask, so it is added here.
+    function askDistance(question, answer) {
+        const named = /\d\s*(?:m\b|km\b|met|kilomet|מטר|מ['׳]|ק["״]?מ|קילומטר)/i.test(question);
+        const offered = /(?:^|\D)2[\s-]*(?:km|kilomet|ק["״]?מ|קילומטר)/i.test(answer.slice(-250));
+        const point = /\d{2}\.\d{3,}/, onlyPoint = point.test(answer) && !point.test(question);   // asked for coordinates
+        if (named || offered || onlyPoint) return '';
+        return /[\u0590-\u05ff]/.test(question) ? '\n\nהחיפוש היה בטווח של 100 מטר. לבדוק גם בטווח של 2 ק"מ, או במרחק אחר?'
+            : '\n\nThe search was within 100 metres. Should I also check within 2 km, or another distance?';
+    }
+
     async function converse(messages, post, run) {
-        const buttons = [];
+        const buttons = [], question = messages[messages.length - 1].content;
+        let usual = false;
         for (let round = 0; round < MAX_ROUNDS; round++) {
             const msg = await post(messages, round === MAX_ROUNDS - 1);   // the last one must answer
+            if (usual && !msg.tool_calls?.length && msg.content) msg.content += askDistance(question, msg.content);
             messages.push(msg);
             if (!msg.tool_calls?.length) return { text: msg.content, buttons };
             for (const call of msg.tool_calls) {
@@ -632,6 +669,7 @@
                 try { args = JSON.parse(call.function.arguments || '{}'); }
                 catch { result = { error: 'arguments are not valid JSON' }; }
                 result = result || await run(call.function.name, args);
+                if (result.usual_radius) usual = true;
                 if (result.button) {
                     const { button, ...rest } = result;
                     buttons.push(button);

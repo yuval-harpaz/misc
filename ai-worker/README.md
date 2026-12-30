@@ -54,6 +54,8 @@ node test/worker.test.mjs     # what the Worker refuses
 bash test/ask.sh              # real questions to the real model, key from ORout in ~/.profile
 bash test/ask.sh "שאלה"
 bash test/ask.sh browser /tmp/shots    # the local pages in headless Chrome, with screenshots
+bash test/ask.sh bilingual    # 30 questions in Hebrew and in English, against the right numbers: about 10 minutes, 5 cents
+bash test/ask.sh bilingual --only captivity    # some of them
 ```
 
 ## Limits and risks

@@ -108,7 +108,7 @@ for (s, radius), r in zip(wide, result):
     want = (sum(bool(point(q)) and metres(s, point(q)) <= radius for q in people) + whole, part, maybe)
     got = (r['within_radius'], r['same_area_total'], r.get('other_places_people_total', 0))
     listed = sum(x['people'] for x in r['by_place']) + r.get('by_place_left_out', {}).get('people', 0)
-    ok = got == want and listed == want[0] and r['radius_m'] == radius and 'radius_was_not_given' not in r
+    ok = got == want and listed == want[0] and r['radius_m'] == radius and 'usual_radius' not in r
     bad += not ok
     if not ok:
         print('FAIL wide', s, radius, got, want, listed)

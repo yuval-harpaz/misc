@@ -6,5 +6,5 @@ value=${value#[\"\']}
 value=${value%[\"\']}
 export OPENROUTER_KEY="$value"
 script=ask.mjs
-if [ "$1" = browser ]; then script=browser.mjs; shift; fi
+if [ "$1" = browser ] || [ "$1" = bilingual ]; then script=$1.mjs; shift; fi
 exec node "$(dirname "$0")/$script" "$@"
