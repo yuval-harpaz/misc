@@ -353,7 +353,9 @@
         }
         const centre = x => x.at || [0, 1].map(i => x.ring.reduce((s, q) => s + q[i], 0) / x.ring.length);
         const km = d => d < 1000 ? 'under 1' : String(Math.round(d / 1000));
-        const NEXT_PLACES = 3000;   // metres between centres: neighbouring towns are sometimes confused in the reports
+        const NEAR = 100;           // metres: what "near" means when no distance is given
+        const NEXT_PLACES = 3000;   // metres: how far a general place may be from its centre, and neighbouring towns are sometimes confused
+        const MAX_PLACES = 15;      // with more places than this they are joined by town
         const STRIP = 'רצועת עזה';
         const STRIP_NOTE = 'Places in the Gaza Strip come from reports of the army or the families. They are sometimes inaccurate, or treat ' +
             'neighbouring towns as one (for example Jabalia and Beit Lahia), and are corrected from time to time.';
@@ -449,11 +451,13 @@
                 return out;
             }
 
-            const radius = Math.max(10, Math.min(2000, Number(f.radius_m) || 100));
-            const near = [], unsure = [], beyond = [], next = {};
+            const given = Number(f.radius_m) > 0, radius = given ? Math.max(10, Number(f.radius_m)) : NEAR;
+            // A general place is mentioned when its uncertainty overlaps the radius.
+            const reach = NEXT_PLACES + (me.kind === 'exact' || radius > NEAR ? radius : 0);
+            const near = [], inside = [], unsure = [], beyond = [], next = {};
             const nextTo = (p, it) => {
                 const d = metres(centre(me), centre(it));
-                if (d > NEXT_PLACES) return;
+                if (d > reach) return;
                 const at = it.kind === 'exact' ? place(p).split(';').slice(0, 2).join(';') : it.name;
                 const n = next[at] = next[at] || { place: at, d, people: 0, names: [] };
                 n.d = Math.min(n.d, d);
@@ -471,7 +475,12 @@
                     (d <= radius ? near : beyond).push([d, p]);
                 } else if (me.kind === 'area' || it.kind === 'area') {
                     const [a, b] = me.kind === 'area' ? [me, it] : [it, me];
-                    if (b.kind === 'area' ? a.name === b.name : b.kind === 'exact' && toArea(b.at, a.ring) <= Math.min(radius, 100)) unsure.push(p);
+                    if (me.kind === 'exact') {
+                        // The whole neighbourhood is within the radius, or only a part of it.
+                        if (from.some(at => a.ring.every(q => metres(at, q) <= radius))) inside.push(p);
+                        else if (from.some(at => toArea(at, a.ring) <= radius)) unsure.push(p);
+                    } else if (b.kind === 'area' ? a.name === b.name : b.kind === 'exact' && toArea(b.at, a.ring) <= Math.min(radius, NEAR)) unsure.push(p);
+                    else if (radius > NEAR) nextTo(p, it);
                 } else if (!who) nextTo(p, it);
                 else if (it.name === me.name || it.name.startsWith(me.name + ';') || me.name.startsWith(it.name + ';')) unsure.push(p);
                 else nextTo(p, it);
@@ -479,18 +488,33 @@
             near.sort((a, b) => a[0] - b[0]);
             if (me.kind === 'exact') {
                 out.radius_m = radius;
-                out.within_radius = near.length;
+                if (!given) out.radius_was_not_given = 'The usual ' + NEAR + ' metres were used. If the user asked who was near, answer, then ask if they want 2 km or another distance.';
+                out.within_radius = near.length + inside.length;
+                if (inside.length) out.of_them_known_only_to_a_neighbourhood = inside.length;
                 out.at_the_same_point = near.filter(x => x[0] < 5).length;
                 const by = {};
-                near.forEach(([d, p]) => { const n = by[place(p)] = by[place(p)] || { place: place(p), people: 0, metres_from: about(d), names: [],
-                    ...(place(p) === NOVA ? { note: 'these have a point on the map, only without a more specific name' } : {}) };
-                    n.people++; if (n.names.length < 20) n.names.push(fullName(p)); });
+                // Inside a neighbourhood only the distance to its nearest edge can be told.
+                const all = near.concat(inside.map(p => [Math.min(...from.map(a => toArea(a, spot(p).ring))), p])).sort((a, b) => a[0] - b[0]);
+                const towns = new Set(all.map(([, p]) => place(p))).size > MAX_PLACES, most = towns ? 5 : 20;
+                all.forEach(([d, p]) => {
+                    const parts = place(p).split(';').map(x => x.trim());   // the strip and Lebanon are not towns
+                    const at = towns ? parts.slice(0, /^(רצועת עזה|דרום לבנון)$/.test(parts[0]) ? 2 : 1).join('; ') : place(p);
+                    const n = by[at] = by[at] || { place: at, people: 0, metres_from: about(d), names: [],
+                        ...(at === NOVA && !towns ? { note: 'these have a point on the map, only without a more specific name' } : {}) };
+                    n.people++; if (n.names.length < most) n.names.push(fullName(p));
+                });
                 const groups = {};
-                near.forEach(([, p]) => { const g = groupOf(p); groups[g] = (groups[g] || 0) + 1; });
+                all.forEach(([, p]) => { const g = groupOf(p); groups[g] = (groups[g] || 0) + 1; });
                 out.by_group = groups;
-                out.by_place = Object.values(by).slice(0, 15);
+                const list = Object.values(by);
+                if (towns) {
+                    out.joined_by_town = 'by_place is by town, most people first; metres_from is to the nearest of them; names are only the first few';
+                    list.sort((a, b) => b.people - a.people);
+                }
+                out.by_place = list.slice(0, 2 * MAX_PLACES);
+                if (list.length > 2 * MAX_PLACES) out.by_place_left_out = { places: list.length - 2 * MAX_PLACES, people: list.slice(2 * MAX_PLACES).reduce((s, x) => s + x.people, 0) };
                 out.people = near.slice(0, MAX_LIST).map(([d, p]) => ({ metres: about(d), ...short(p) }));
-                if (!near.length) {
+                if (!all.length) {
                     out.nearest_outside_the_radius = beyond.sort((a, b) => a[0] - b[0]).slice(0, 8).map(([d, p]) => ({ metres: about(d), ...short(p) }));
                 }
                 if (near.length > MAX_LIST) out.people_cut = 'only the nearest ' + MAX_LIST + ' are listed';
@@ -501,13 +525,23 @@
             if (unsure.length > 20) out.same_area_cut = 'There are ' + unsure.length + ' people. Only 20 of them are listed here, in no particular order.';
             const places3 = Object.values(next).sort((a, b) => a.d - b.d);
             if (places3.length) {
-                out.other_places_within_3_km = places3.slice(0, 8).map(({ d, ...x }) => ({ ...x, rough_km: km(d) }));
+                const sum = list => list.reduce((s, x) => s + x.people, 0);
+                out.other_places_people_total = sum(places3);
+                if (me.kind !== 'exact') out.other_places_up_to_rough_km = km(reach);
+                // Even with the uncertainty the place is within the radius.
+                const whole = d => me.kind === 'exact' && d + NEXT_PLACES <= radius;
+                if (places3.some(x => whole(x.d))) out.other_places_people_surely_within_radius = sum(places3.filter(x => whole(x.d)));
+                const shown = places3.length > 8 ? [...places3].sort((a, b) => b.people - a.people).slice(0, 12) : places3;
+                out.other_places = shown.map(({ d, ...x }) => ({ ...x, rough_km: km(d) }));
+                if (places3.length > shown.length) out.other_places_cut = 'only the ' + shown.length + ' places with the most people, of ' + places3.length;
                 if (places3.some(x => x.place.startsWith(STRIP))) out.strip_note = STRIP_NOTE;
                 if (places3.some(x => x.place === NOVA)) out.nova_note = NOVA_NOTE;
             }
             out.note = 'Near on the map ' + (f.any_date || !who ? '' : 'and on the same date ') + 'does not mean together: the hour is not known.';
             const at = centre(me);
-            const q = new URLSearchParams({ level: 'marks', center: at.map(x => x.toFixed(5)).join(','), zoom: '17' });   // from 17 the map shows every name
+            // From 17 the map shows every name. A wider radius is fitted into about 600 pixels.
+            const fit = Math.floor(Math.log2(156543 * Math.cos(at[0] * Math.PI / 180) * 300 / radius));
+            const q = new URLSearchParams({ level: 'marks', center: at.map(x => x.toFixed(5)).join(','), zoom: String(Math.max(7, Math.min(17, fit))) });
             if (!who) {
                 if (f.date_from) q.set('from', f.date_from);
                 if (f.date_to) q.set('to', f.date_to);

@@ -82,16 +82,37 @@ result = json.loads(subprocess.run(['node', os.path.join(here, 'near.test.mjs'),
 def centre(p):
     c = circles.get(p.get('circ'), {})
     return point(p) or ('circ' in p and not c.get('general') and [c['lat'], c['lon']]) or None
+# Only a general place: its centre, or the approximate point of the map
+general = lambda q: q.get('red') or q.get('blue') if q.get('ap') else None if 'poly' in q or point(q) else centre(q)
 for p, r in zip(towns, result):
     related = lambda q: any(a == b or a.startswith(b + ';') or b.startswith(a + ';') for a, b in [(p['circ'], q.get('circ') or q['loc'])])
-    want = sum(q is not p and q['d'] == p['d'] and 'poly' not in q and not q.get('ap') and bool(centre(q)) and not related(q)
-               and metres(centre(p), centre(q)) <= 3000 for q in people)
-    got = sum(x['people'] for x in r.get('other_places_within_3_km', []))
-    ok = 'people' not in r and '"metres' not in json.dumps(r) and (got == want or len(r.get('other_places_within_3_km', [])) == 8)
+    want = sum(q is not p and q['d'] == p['d'] and 'poly' not in q and bool(general(q) or centre(q)) and not related(q)
+               and metres(centre(p), general(q) or centre(q)) <= 3000 for q in people)
+    got = r.get('other_places_people_total', 0)
+    ok = 'people' not in r and '"metres' not in json.dumps(r) and got == want
     bad += not ok
     if not ok:
         print('FAIL town', p['p'], p['circ'], got, want)
 sample += towns
+# Wide radii, no upper limit: points, whole neighbourhoods inside, neighbourhoods cut by the circle, general places that may overlap
+def ring_far(at, ring):
+    return max(metres(at, (y, x)) for x, y in ring)
+wide = [(s, r) for s in [(32.127397, 34.860118), (31.42, 34.49), (31.53, 34.49), (33.1, 35.4)] for r in (700, 2000, 5000, 10000, 50000, 500000)]
+result = json.loads(subprocess.run(['node', os.path.join(here, 'near.test.mjs'),
+    json.dumps([{'lat': s[0], 'lon': s[1], 'radius_m': r} for s, r in wide])], check=True, capture_output=True, text=True).stdout)
+for (s, radius), r in zip(wide, result):
+    areas = [rings[q['poly']] for q in people if 'poly' in q and not point(q)]
+    whole = sum(ring_far(s, a) <= radius for a in areas)
+    part = sum(ring_metres(s, a) <= radius for a in areas) - whole
+    maybe = sum(bool(general(q)) and metres(s, general(q)) <= radius + 3000 for q in people)
+    want = (sum(bool(point(q)) and metres(s, point(q)) <= radius for q in people) + whole, part, maybe)
+    got = (r['within_radius'], r['same_area_total'], r.get('other_places_people_total', 0))
+    listed = sum(x['people'] for x in r['by_place']) + r.get('by_place_left_out', {}).get('people', 0)
+    ok = got == want and listed == want[0] and r['radius_m'] == radius and 'radius_was_not_given' not in r
+    bad += not ok
+    if not ok:
+        print('FAIL wide', s, radius, got, want, listed)
+sample += wide
 nova = [p for p in people if p.get('circ') == 'פסטיבל נובה']
 result = json.loads(subprocess.run(['node', os.path.join(here, 'near.test.mjs'),
     json.dumps([{'pid': p['p']} for p in nova])], check=True, capture_output=True, text=True).stdout)
