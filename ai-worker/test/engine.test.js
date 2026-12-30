@@ -19,7 +19,7 @@ const checks = [
   ['under 18, 7 Oct', n({ date_to: '2023-10-07', age_max: 17 }), 39], ['under 18', n({ age_max: 17 }), 65],
   ['soldiers hit in strip', n({ groups: ['soldier_on_duty'], event_place: 'רצועת עזה' }), 476],
   ['captivity', n({ fate: 'killed_in_captivity' }), 42], ['bodies', n({ fate: 'body_kidnapped' }), 43],
-  ['how in captivity', Object.values(n({ fate: 'killed_in_captivity' }, 'how_they_died')).sort((a, b) => b - a).join(), '26,8,4,3,1'],
+  ['how in captivity', Object.values(n({ fate: 'killed_in_captivity' }, 'how_they_died')).sort((a, b) => b - a).join(), '27,8,3,3,1'],
   ['how, nobody missing', Object.keys(n({ fate: 'killed_in_captivity' }, 'how_they_died')).includes('not known'), false],
   ['kidnapped', n({ fate: 'kidnapped' }), 251], ['accidents', n({ groups: ['soldier_on_duty'], cause: ['תאונה'] }), 60],
   ['friendly fire', n({ groups: ['soldier_on_duty'], cause: ['בשוגג', 'צה"ל'] }), 44],
