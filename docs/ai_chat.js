@@ -113,6 +113,30 @@
         return true;
     }
 
+    // How the hostages who reached Gaza alive died there. The cause of death in the table is blank
+    // for most of them. The same list, with its sources, is in alarms/data/oct7database.md.
+    const IN_CAPTIVITY = [
+        ['murdered by the captors', '560 595 600 608 666 1347 74 100 726 773 1336 1458 19 135 183 417 482 551 552 553 564 584 643 1734 1735 2382'],
+        ['killed by IDF shelling (for some only probable or suspected)', '122 192 193 207 556 878 1636 1637'],
+        ['shot by mistake by the IDF after escaping', '310 1327 1690'],
+        ['died of wounds, illness or lack of medical care', '29 591 648 775'],
+        ['shot during a failed rescue attempt, not known by whom', '1452'],
+    ].map(([how, pids]) => [how, pids.split(' ')]);
+    const howInCaptivity = p => !p.Status.startsWith('kidnapped; killed') ? ''
+        : (IN_CAPTIVITY.find(([, pids]) => pids.includes(p.pid)) || ['not known'])[0];
+
+    // The words of a group do not fit each person in it, so asked about one person these are used.
+    const ONE_IN_CAPTIVITY = {
+        29: 'brought badly wounded to Shifa hospital, and murdered or died of his wounds there on the same day',
+        591: 'kidnapped wounded, his condition got worse; the circumstances of the death are not fully known',
+        648: 'died because he did not get medical care', 775: 'badly wounded, treated in a hospital in Gaza and died of his wounds',
+        482: 'wounded in a bombing and later murdered in Shifa hospital',
+        207: 'probably killed by IDF shelling', 556: 'probably killed by IDF shelling',
+        1636: 'died in a tunnel, IDF shelling is suspected', 1637: 'died in a tunnel, IDF shelling is suspected',
+        1452: 'shot during a failed rescue attempt, possibly by mistake by the IDF; not known by whom',
+        ...Object.fromEntries(['122', '192', '193', '878'].map(pid => [pid, 'killed by IDF shelling'])),
+    };
+
     const NONE = '(not recorded)';
     const GROUP_BY = {
         front: p => p.front, group: groupOf, status: p => p.Status,
@@ -130,7 +154,7 @@
             pid: p.pid, name: fullName(p), english: englishName(p), age: p.Age, residence: p.Residence,
             country: p.Country, group: groupOf(p), status: p.Status, event_date: p['Event date'],
             death_date: p['Death date'], event_place: p['מקום האירוע'], death_place: p['מקום המוות'],
-            cause: p['סיבת המוות'], memorial: p['הנצחה'],
+            cause: p['סיבת המוות'], how_died_in_captivity: howInCaptivity(p) && (ONE_IN_CAPTIVITY[p.pid] || howInCaptivity(p)), memorial: p['הנצחה'],
         };
         Object.keys(d).forEach(k => { if (!d[k]) delete d[k]; });
         return d;
@@ -151,13 +175,19 @@
                 out.in_main_table = found.filter(p => byPid.has(p.pid)).length;
                 out.in_additional_table = found.length - out.in_main_table;
             }
-            if (f.cause?.length) {
+            const captivity = f.fate === 'killed_in_captivity';
+            if (captivity && found.length) {
+                const how = out.how_they_died = {};
+                found.forEach(p => { const k = howInCaptivity(p); how[k] = (how[k] || 0) + 1; });
+                out.how_note = 'Always give how_they_died with the total. Not all of them were killed by the captors. Do not say that the cause is not recorded.';
+            }
+            if (f.cause?.length && !captivity) {
                 const rest = pool(f.table).filter(p => matches(p, { ...f, cause: null }));
                 out.note = 'A minimum: of the ' + rest.length + ' people matching the other filters, ' +
                     rest.filter(p => !p['סיבת המוות']).length + ' have no recorded cause of death.';
             }
             const keyOf = GROUP_BY[f.group_by];
-            if (keyOf) {
+            if (keyOf && !(captivity && f.group_by === 'cause')) {
                 const n = {};
                 found.forEach(p => { const k = keyOf(p) || NONE; n[k] = (n[k] || 0) + 1; });
                 const all = Object.entries(n).sort(IN_ORDER.includes(f.group_by)
