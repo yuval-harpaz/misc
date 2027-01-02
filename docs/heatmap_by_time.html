@@ -322,6 +322,38 @@
             touch-action: none;
         }
 
+        /* Not taller than the window, scrolls inside. dvh: without the address bar on phones */
+        #filter-scroll {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            max-height: calc(100vh - 44px);
+            max-height: calc(100dvh - 44px);
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            touch-action: pan-y;
+        }
+
+        #filter-scroll, #donate-popup, #date-dropdown {
+            scrollbar-width: thin;
+            scrollbar-color: #55608a transparent;
+        }
+
+        #filter-scroll > * {
+            flex-shrink: 0;
+        }
+
+        #donate-popup, #date-dropdown {
+            max-height: calc(100vh - 135px);
+            max-height: calc(100dvh - 135px);
+            overflow-y: auto;
+            overscroll-behavior: contain;
+        }
+
+        #donate-popup > *, #date-dropdown > * {
+            flex-shrink: 0;
+        }
+
         #filter-dropdown.show {
             display: flex;
         }
@@ -337,7 +369,8 @@
             left: 5px;
             width: 18px;
             height: 18px;
-            background: rgba(255, 255, 255, 0.1);
+            z-index: 1;
+            background: #2a2d45;
             border: none;
             border-radius: 50%;
             color: #aac4ff;
@@ -595,6 +628,7 @@
     <!-- Filter Floating Panel -->
     <div id="filter-dropdown" dir="rtl">
         <button id="filter-close">&times;</button>
+        <div id="filter-scroll">
         <div class="filter-section-title">סוג איום</div>
         <div class="filter-group" id="threat-group">
             <label><input type="checkbox" value="0" checked id="threat-0"> רקטות</label>
@@ -612,6 +646,7 @@
         <div class="filter-section-title" id="origin-section-title">מקור</div>
         <div class="filter-group" id="origin-group">
             <!-- Origin checkboxes will be injected dynamically -->
+        </div>
         </div>
     </div>
 
@@ -1254,6 +1289,9 @@
                 function onStart(e) {
                     // Don't drag when interacting with inputs/labels
                     if (e.target.closest('label, input, button, .filter-group')) return;
+                    // A panel too tall for the window scrolls, and is dragged by its edges
+                    const scroll = e.target.closest('#filter-scroll');
+                    if (scroll && scroll.scrollHeight > scroll.clientHeight) return;
                     isDragging = true;
                     filterDropdown.classList.add('dragging');
                     const pos = e.touches ? e.touches[0] : e;
