@@ -540,6 +540,15 @@
             <label><input type="checkbox" value="0" checked id="threat-0"> רקטות</label>
             <label><input type="checkbox" value="5" checked id="threat-5"> כלי טיס עויין</label>
         </div>
+        <div class="filter-section-title" id="extra-section-title">התרעות נוספות</div>
+        <div class="filter-group" id="extra-group">
+            <label><input type="checkbox" id="extra-load" autocomplete="off"> טען נתונים נוספים</label>
+            <div id="extra-types" style="display:none; padding-inline-start:16px;">
+                <label><input type="checkbox" checked id="extra-w" autocomplete="off"> התרעה מקדימה</label>
+                <label><input type="checkbox" id="extra-b" autocomplete="off"> חזרה לשגרה</label>
+                <div id="extra-status" style="font-size:11px; color:#aab4d4; max-width:170px;"></div>
+            </div>
+        </div>
         <div class="filter-section-title" id="origin-section-title">מקור</div>
         <div class="filter-group" id="origin-group">
             <!-- Origin checkboxes will be injected dynamically -->
@@ -577,6 +586,12 @@
 
 
 
+        // Extra alerts (early warnings, back to normal), loaded only when asked for.
+        // Until the last month below: a json per month made by extra_alerts_history.py. Since ברית אמת: telegram messages.
+        const EXTRA_FIRST = '2025-06-19', EXTRA_LAST = '2026-11-08', EXTRA_TELEGRAM = '2027-01-02';
+        const EXTRA_MONTHS = ['2025-06', '2025-07', '2025-08', '2025-09', '2025-10', '2026-02', '2026-03', '2026-04',
+            '2026-05', '2026-06', '2026-07', '2026-09', '2026-10', '2026-11'];
+
         // Today's date on the user's clock (toISOString gives the UTC date, a day behind in Israel until 02:00/03:00)
         function localToday() {
             const d = new Date();
@@ -609,8 +624,9 @@
             const text = await r.text();
             return new Promise(res => Papa.parse(text, { header: true, dynamicTyping: true, complete: d => res(d.data) }));
         }
-        function buildPopupContent(loc, alarms, isEn) {
-            const titleText = isEn ? `${loc} — ${alarms.length} Alarms` : `${loc} — ${alarms.length} אזעקות`;
+        function buildPopupContent(loc, alarms, isEn, withExtra) {
+            const noun = isEn ? (withExtra ? 'Alerts' : 'Alarms') : (withExtra ? 'התרעות' : 'אזעקות');
+            const titleText = `${loc} — ${alarms.length} ${noun}`;
             // Sort alarms from last (top) to first (bottom)
             const sortedAlarms = [...alarms].sort((a, b) => parseDate(b.time) - parseDate(a.time));
 
@@ -628,7 +644,11 @@
 
             sortedAlarms.forEach(a => {
                 const timeStr = formatTime(a.time);
-                const threatIcon = a.threat === 5
+                const threatIcon = a.threat === 'w'
+                    ? '<span class="alarm-icon">⚠️</span>'
+                    : a.threat === 'b'
+                    ? '<span class="alarm-icon">✅</span>'
+                    : a.threat === 5
                     ? '<span class="alarm-icon" style="color:orange;">🛩️</span>'
                     : '<span class="alarm-icon" style="color:red;">🚀</span>';
 
@@ -702,6 +722,10 @@
                 document.querySelectorAll('.dropdown-section-title')[1].textContent = 'Custom Range';
                 document.getElementById('apply-date-btn').textContent = '✔ Apply';
                 document.querySelectorAll('.filter-section-title')[0].textContent = 'Threat Type';
+                document.getElementById('extra-section-title').textContent = 'Extra Alerts';
+                document.getElementById('extra-load').nextSibling.textContent = ' Load extra data';
+                document.getElementById('extra-w').nextSibling.textContent = ' Early warning';
+                document.getElementById('extra-b').nextSibling.textContent = ' Back to normal';
                 document.getElementById('origin-section-title').textContent = 'Origin';
                 document.querySelectorAll('.date-input-group label')[0].textContent = 'From:';
                 document.querySelectorAll('.date-input-group label')[1].textContent = 'To:';
@@ -810,6 +834,90 @@
                 });
             }
 
+            // --- Extra alerts ---
+            const extraLoad = document.getElementById('extra-load');
+            const extraStatus = document.getElementById('extra-status');
+            const extraFiles = {};   // file: promise of [{ time, threat: 'w' | 'b', places }], each file is fetched once
+            let extraCache = null;   // extraCache['w' | 'b'][city] = [alert, ...] in the current window, null when not shown
+            let extraRequest = 0;
+
+            async function fetchExtraMonth(month) {
+                const r = await fetch(`https://raw.githubusercontent.com/yuval-harpaz/misc/refs/heads/main/docs/extra_alerts/${month}.json`);
+                if (!r.ok) throw new Error(`${month}: ${r.status}`);
+                const d = await r.json();
+                return d.rows.map(([time, threat, idx]) => ({ time, threat, places: idx.map(i => d.places[i]) }));
+            }
+            async function fetchExtraTelegram() {
+                const r = await fetch(GITHUB_RAW + 'data/telegram_messages_true_alliance.csv');
+                if (!r.ok) throw new Error(`telegram: ${r.status}`);
+                const rows = Papa.parse(await r.text(), { header: true, skipEmptyLines: true }).data;
+                return rows.map(m => ({
+                    time: m['message time'],
+                    threat: /התקרבו למרחב מוגן|בדקות הקרובות/.test(m.message) ? 'w' : /האירוע הסתיים/.test(m.message) ? 'b' : '',
+                    places: m.locations ? m.locations.split('; ') : []
+                })).filter(m => m.threat);
+            }
+            function getExtra(key, load) {
+                if (!extraFiles[key]) {
+                    extraFiles[key] = load();
+                    extraFiles[key].catch(() => { delete extraFiles[key]; });  // try again next time
+                }
+                return extraFiles[key];
+            }
+
+            // Loads what the current window needs, then redraws
+            async function updateExtra() {
+                const request = ++extraRequest;
+                extraCache = null;
+                document.getElementById('extra-types').style.display = extraLoad.checked ? '' : 'none';
+                if (!extraLoad.checked) { updateDisplay(); return; }
+
+                const last24h = DATE_FROM === 'last24h';
+                const now = new Date();
+                const pad = n => String(n).padStart(2, '0');
+                const yesterday = new Date(now - 24 * 60 * 60 * 1000);
+                const from = last24h ? `${yesterday.getFullYear()}-${pad(yesterday.getMonth() + 1)}-${pad(yesterday.getDate())}` : DATE_FROM;
+                const to = (!last24h && DATE_TO) || '9999-12-31';
+                const jobs = EXTRA_MONTHS.filter(m => m >= from.slice(0, 7) && m <= to.slice(0, 7))
+                    .map(m => getExtra(m, () => fetchExtraMonth(m)));
+                if (to >= EXTRA_TELEGRAM) jobs.push(getExtra('telegram', fetchExtraTelegram));
+                extraStatus.textContent = isEn ? 'Loading…' : 'טוען…';
+                updateDisplay();  // the alarms of the new window, while loading
+
+                let files;
+                try { files = await Promise.all(jobs); } catch (err) {
+                    console.error(err);
+                    if (request === extraRequest) extraStatus.textContent = isEn ? 'Loading failed' : 'הטעינה נכשלה';
+                    return;
+                }
+                if (request !== extraRequest) return;  // the window changed meanwhile
+
+                const cache = { w: {}, b: {} };
+                let n = 0;
+                files.forEach(rows => rows.forEach(a => {
+                    if (last24h) {
+                        if (now - parseDate(a.time) > 24 * 60 * 60 * 1000) return;
+                    } else {
+                        const ds = a.time.slice(0, 10);
+                        if (ds < from || ds > to) return;
+                    }
+                    a.places.forEach(city => {
+                        (cache[a.threat][city] = cache[a.threat][city] || []).push(a);
+                        n++;
+                    });
+                }));
+                extraCache = cache;
+                const notes = [];
+                if (!n) notes.push(isEn ? 'No extra data for this period' : 'אין נתונים נוספים לתקופה זו');
+                else {
+                    notes.push(isEn ? 'Not filtered by origin' : 'ללא סינון לפי מקור');
+                    if (from < EXTRA_FIRST) notes.push(isEn ? 'no data before 19/06/2025' : 'אין נתונים לפני 19/06/2025');
+                    if (from < EXTRA_TELEGRAM && to > EXTRA_LAST && !last24h) notes.push(isEn ? 'no data 09/11/2026–01/01/2027' : 'אין נתונים 09/11/2026–01/01/2027');
+                }
+                extraStatus.textContent = notes.join(', ');
+                updateDisplay();
+            }
+
             function getSelectedOrigins() {
                 const checks = document.querySelectorAll('#origin-group input[type="checkbox"]');
                 const selected = [];
@@ -879,6 +987,12 @@
                     });
                 });
 
+                const extraTypes = extraCache ? ['w', 'b'].filter(t => document.getElementById('extra-' + t).checked) : [];
+                extraTypes.forEach(t => Object.entries(extraCache[t]).forEach(([city, list]) => {
+                    locAlarms[city] = (locAlarms[city] || []).concat(list);
+                }));
+                const withExtra = extraTypes.length > 0;
+
                 currentLocDataArr = [];
                 Object.entries(locAlarms).forEach(([loc, ts]) => {
                     const coords = coordMap[loc];
@@ -897,12 +1011,12 @@
                         radius: Math.sqrt(Math.min(Math.max(count, MIN_ALARM_COUNT), MAX_ALARM_COUNT)) * 2.5,
                         fillColor: countToColor(count, maxCount),
                         color: 'none', fillOpacity: 0.8
-                    }).bindPopup(buildPopupContent(loc, ts, isEn), { maxWidth: 280 })
+                    }).bindPopup(() => buildPopupContent(loc, ts, isEn, withExtra), { maxWidth: 280 })
                         .addTo(markerLayer);
                     markerMap[loc] = marker;
                 });
 
-                if (colorbarDiv) updateColorbar(colorbarDiv, maxCount);
+                if (colorbarDiv) updateColorbar(colorbarDiv, maxCount, withExtra);
                 redrawLabels();
                 updateAutocomplete();
             }
@@ -912,8 +1026,8 @@
             // paints checkbox state *before* the map redraws, keeping UI responsive.
             const debouncedUpdateDisplay = debounce(() => requestAnimationFrame(updateDisplay), 1000);
 
-            function updateColorbar(div, maxC) {
-                const title = isEn ? 'Number of Alarms' : 'מספר אזעקות';
+            function updateColorbar(div, maxC, withExtra) {
+                const title = isEn ? (withExtra ? 'Number of Alerts' : 'Number of Alarms') : (withExtra ? 'מספר התרעות' : 'מספר אזעקות');
                 div.innerHTML = `<div class="colorbar-title">${title}</div>`;
                 const barH = 140, barW = 14;
                 const canvas = document.createElement('canvas');
@@ -985,7 +1099,7 @@
                     dateDropdown.classList.remove('show');
                     alarmCache = null;
                     rebuildOriginCheckboxes(true);
-                    updateDisplay();
+                    updateExtra();
                 };
                 campaignList.appendChild(btn);
             });
@@ -1070,7 +1184,7 @@
                 dateDropdown.classList.remove('show');
                 alarmCache = null;
                 rebuildOriginCheckboxes(true);
-                updateDisplay();
+                updateExtra();
             };
 
             function updateAutocomplete() {
@@ -1096,6 +1210,9 @@
 
             document.getElementById('threat-0').onchange = debouncedUpdateDisplay;
             document.getElementById('threat-5').onchange = debouncedUpdateDisplay;
+            document.getElementById('extra-w').onchange = debouncedUpdateDisplay;
+            document.getElementById('extra-b').onchange = debouncedUpdateDisplay;
+            extraLoad.onchange = updateExtra;
 
             rebuildOriginCheckboxes();
             updateDisplay();
