@@ -9,6 +9,15 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.0/papaparse.min.js"></script>
+    <script>
+        // Dark mode: ?dark or ?light in the address, otherwise the user's last choice, otherwise light
+        (function () {
+            const q = new URLSearchParams(window.location.search);
+            let saved = null;
+            try { saved = localStorage.getItem('heatmap-theme'); } catch (e) { }
+            if (q.has('dark') || (!q.has('light') && saved === 'dark')) document.documentElement.classList.add('dark');
+        })();
+    </script>
     <style>
         body {
             margin: 0;
@@ -381,6 +390,101 @@
             font-size: 0.85em;
         }
 
+        .alarms-colorbar {
+            background: rgba(255, 255, 255, 0.9);
+            padding: 8px;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+        }
+
+        .colorbar-title {
+            font-size: 11px;
+            color: #445;
+            margin-bottom: 2px;
+        }
+
+        /* Dark mode: the title and the menus are dark in both modes */
+        html.dark #map {
+            background: #14161c;
+        }
+
+        /* The Hebrew base map has no dark version, so its colors are inverted */
+        html.dark .invert-in-dark {
+            filter: invert(1) hue-rotate(180deg) brightness(0.8) contrast(0.9) saturate(0.5);
+        }
+
+        /* Thin outline, so the dark blue and dark red circles stand out */
+        html.dark #map path.leaflet-interactive {
+            stroke: rgba(255, 255, 255, 0.45);
+            stroke-width: 1;
+        }
+
+        html.dark .alarms-colorbar,
+        html.dark .leaflet-popup-content-wrapper,
+        html.dark .leaflet-popup-tip {
+            background: #1c1f2b;
+            color: #e6e8ef;
+        }
+
+        html.dark .colorbar-title,
+        html.dark .alarm-time-text {
+            color: #d5d9e5;
+        }
+
+        html.dark .alarm-popup h4 {
+            background: #1c1f2b;
+            color: #fff;
+            border-bottom-color: rgba(255, 255, 255, 0.2);
+        }
+
+        html.dark .alarm-item {
+            border-bottom-color: rgba(255, 255, 255, 0.12);
+        }
+
+        html.dark .alarm-origin-text {
+            color: #7eb8ff;
+        }
+
+        html.dark #search-input {
+            background: rgba(28, 31, 43, 0.95);
+            color: #fff;
+        }
+
+        html.dark #search-input::placeholder {
+            color: #a5abbd;
+        }
+
+        html.dark #autocomplete-list {
+            background: #1c1f2b;
+        }
+
+        html.dark .autocomplete-item {
+            color: #e6e8ef;
+        }
+
+        html.dark .autocomplete-item:hover {
+            background: #2c3247;
+        }
+
+        html.dark .leaflet-bar a {
+            background: #1c1f2b;
+            color: #e6e8ef;
+            border-bottom-color: #3a4058;
+        }
+
+        html.dark .leaflet-bar a:hover {
+            background: #2c3247;
+        }
+
+        html.dark .leaflet-control-attribution {
+            background: rgba(28, 31, 43, 0.85);
+            color: #b5bacb;
+        }
+
+        html.dark .leaflet-control-attribution a {
+            color: #7eb8ff;
+        }
+
         @media (max-width: 600px) {
             #floating-title {
                 font-size: 1.1em;
@@ -404,6 +508,7 @@
                 </svg></span>
             <span id="calendar-icon" class="title-icon" title="סינון לפי זמן">📅</span>
             <span id="main-title-text">אזעקות לפי זמן</span>
+            <span id="theme-icon" class="title-icon" title="מצב כהה">🌙</span>
         </div>
         <div class="subtitle">
             מאת <a href="https://oct7database.com" target="_blank">oct7database.com</a> · נתוני פקע"ר דרך
@@ -611,14 +716,29 @@
             }
 
             const map = L.map('map').setView([31.5, 34.75], 8);
-            const tileUrl = isEn
-                ? 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png'
+            const isDark = () => document.documentElement.classList.contains('dark');
+            const tileUrl = () => isEn
+                ? `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_${isDark() ? 'Dark' : 'Light'}_Gray_Base/MapServer/tile/{z}/{y}/{x}`
                 : 'https://cdnil.govmap.gov.il/xyz/heb/{z}/{x}/{y}.png';
             const attribution = isEn
-                ? '&copy; OpenStreetMap contributors &copy; CARTO'
+                ? 'Tiles &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors'
                 : '© המרכז למיפוי ישראל www.govmap.gov.il';
 
-            L.tileLayer(tileUrl, { attribution: attribution, maxZoom: 18 }).addTo(map);
+            const baseLayer = L.tileLayer(tileUrl(), { attribution: attribution, maxZoom: 18, maxNativeZoom: isEn ? 16 : 18, className: isEn ? '' : 'invert-in-dark' }).addTo(map);
+
+            const themeIcon = document.getElementById('theme-icon');
+            function showThemeIcon() {
+                themeIcon.textContent = isDark() ? '☀️' : '🌙';
+                themeIcon.title = isDark() ? (isEn ? 'Light mode' : 'מצב בהיר') : (isEn ? 'Dark mode' : 'מצב כהה');
+            }
+            showThemeIcon();
+            themeIcon.onclick = (e) => {
+                e.stopPropagation();
+                document.documentElement.classList.toggle('dark');
+                try { localStorage.setItem('heatmap-theme', isDark() ? 'dark' : 'light'); } catch (err) { }
+                showThemeIcon();
+                if (isEn) baseLayer.setUrl(tileUrl());
+            };
 
             let markerLayer = L.layerGroup().addTo(map);
             let labelLayer = L.layerGroup().addTo(map);
@@ -800,7 +920,7 @@
 
             function updateColorbar(div, maxC) {
                 const title = isEn ? 'Number of Alarms' : 'מספר אזעקות';
-                div.innerHTML = `<div style="font-size:11px; color:#445; margin-bottom:2px;">${title}</div>`;
+                div.innerHTML = `<div class="colorbar-title">${title}</div>`;
                 const barH = 140, barW = 14;
                 const canvas = document.createElement('canvas');
                 canvas.width = barW; canvas.height = barH;
@@ -820,7 +940,6 @@
 
             colorbar.onAdd = function () {
                 colorbarDiv = L.DomUtil.create('div', 'alarms-colorbar');
-                colorbarDiv.style.cssText = 'background:rgba(255,255,255,0.9); padding:8px; border-radius:8px; box-shadow:0 2px 8px rgba(0,0,0,0.15);';
                 return colorbarDiv;
             };
             colorbar.addTo(map);
