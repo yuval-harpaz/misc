@@ -88,6 +88,44 @@
             text-decoration: underline;
         }
 
+        /* Donation popup */
+        #donate-popup {
+            position: absolute;
+            top: 100%;
+            left: 50%;
+            transform: translateX(-50%) translateY(10px);
+            background: rgba(15, 15, 30, 0.95);
+            border-radius: 12px;
+            padding: 15px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            width: 200px;
+            display: none;
+            flex-direction: column;
+            gap: 10px;
+            z-index: 1095;
+            backdrop-filter: blur(15px);
+            white-space: normal;
+            font-size: 15px;
+        }
+
+        #donate-popup.show {
+            display: flex;
+            animation: fadeIn 0.2s ease-out;
+        }
+
+        #donate-popup a {
+            display: block;
+            padding: 9px;
+            border-radius: 8px;
+            color: #fff;
+            text-decoration: none;
+        }
+
+        #donate-popup a:hover {
+            filter: brightness(1.15);
+        }
+
         /* Dropdown Styles */
         #date-dropdown {
             position: absolute;
@@ -503,10 +541,19 @@
             <span id="calendar-icon" class="title-icon" title="סינון לפי זמן">📅</span>
             <span id="main-title-text">אזעקות לפי זמן</span>
             <span id="theme-icon" class="title-icon" title="מצב כהה">🌙</span>
+            <span id="donate-icon" class="title-icon" title="תרומה" role="button" tabindex="0"><svg width="24" height="24" viewBox="0 0 24 24">
+                    <path fill="#e8365d" d="M12 21.5C5 15.8 1.5 12.3 1.5 8.1A5.6 5.6 0 0 1 7.1 2.5C9.1 2.5 11 3.5 12 5.1 13 3.5 14.900 2.5 16.900 2.5a5.6 5.6 0 0 1 5.6 5.6c0 4.200-3.500 7.700-10.500 13.400z" />
+                    <text x="12" y="14.500" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="Arial, sans-serif">₪</text>
+                </svg></span>
         </div>
         <div class="subtitle">
             מאת <a href="https://oct7database.com" target="_blank">oct7database.com</a> · נתוני פקע"ר דרך
             <a href="https://www.tzevaadom.co.il/historical" target="_blank">צבע אדום</a>
+        </div>
+
+        <div id="donate-popup">
+            <div id="donate-text">תודה על התמיכה!</div>
+            <!-- Links are injected here -->
         </div>
 
         <!-- Dropdown Menu -->
@@ -566,6 +613,13 @@
 
     <script>
         const GITHUB_RAW = 'https://raw.githubusercontent.com/yuval-harpaz/alarms/refs/heads/master/';
+
+        // Donation links. One with an empty url is not shown.
+        const donationLinks = [
+            { name: 'PayPal', color: '#0070ba', url: 'https://www.paypal.com/donate/?hosted_button_id=X7NWK2SA9WZM2' },
+            { name: 'bit', color: '#0b7f8c', url: '' },
+            { name: 'PayBox', color: '#1f6feb', url: '' },
+        ];
 
         // Campaigns Definition
         const campaigns = [
@@ -1109,14 +1163,36 @@
                 document.querySelectorAll('.campaign-btn').forEach(b => b.style.textAlign = 'left');
             }
 
+            const donateIcon = document.getElementById('donate-icon');
+            const donatePopup = document.getElementById('donate-popup');
+            if (isEn) {
+                donateIcon.setAttribute('title', 'Donate');
+                document.getElementById('donate-text').textContent = 'Thank you for your support!';
+            }
+            donationLinks.filter(d => d.url).forEach(d => {
+                const a = document.createElement('a');
+                a.href = d.url; a.textContent = d.name; a.style.background = d.color;
+                a.target = '_blank'; a.rel = 'noopener';
+                donatePopup.appendChild(a);
+            });
+            donateIcon.onclick = (e) => {
+                e.stopPropagation();
+                filterDropdown.classList.remove('show');
+                dateDropdown.classList.remove('show');
+                donatePopup.classList.toggle('show');
+            };
+            donateIcon.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); donateIcon.onclick(e); } };
+
             calendarIcon.onclick = (e) => {
                 e.stopPropagation();
+                donatePopup.classList.remove('show');
                 filterDropdown.classList.remove('show');
                 dateDropdown.classList.toggle('show');
             };
 
             filterIcon.onclick = (e) => {
                 e.stopPropagation();
+                donatePopup.classList.remove('show');
                 dateDropdown.classList.remove('show');
                 const wasOpen = filterDropdown.classList.contains('show');
                 filterDropdown.classList.toggle('show');
@@ -1175,6 +1251,7 @@
                 if (!dateDropdown.contains(e.target) && e.target !== calendarIcon) {
                     dateDropdown.classList.remove('show');
                 }
+                if (!donatePopup.contains(e.target)) donatePopup.classList.remove('show');
             });
 
             document.getElementById('apply-date-btn').onclick = () => {
