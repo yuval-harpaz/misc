@@ -122,6 +122,19 @@
             text-decoration: none;
         }
 
+        .donate-qr {
+            font-size: 13px;
+            font-weight: normal;
+        }
+
+        .donate-qr img {
+            display: block;
+            width: 180px;
+            height: 180px;
+            margin: 0 auto 6px;
+            border-radius: 8px;
+        }
+
         #donate-popup a:hover {
             filter: brightness(1.15);
         }
@@ -614,11 +627,12 @@
     <script>
         const GITHUB_RAW = 'https://raw.githubusercontent.com/yuval-harpaz/alarms/refs/heads/master/';
 
-        // Donation links. One with an empty url is not shown.
+        // Donation links. bit and PayBox work only on a phone, so a computer shows a QR code of the same url:
+        // when a url changes, make its svg again (python: segno.make(url, error='m').save('donate/bit.svg', scale=5, border=4, light='white'))
         const donationLinks = [
             { name: 'PayPal', color: '#0070ba', url: 'https://www.paypal.com/donate/?hosted_button_id=X7NWK2SA9WZM2' },
-            { name: 'bit', color: '#0b7f8c', url: '' },
-            { name: 'PayBox', color: '#1f6feb', url: '' },
+            { name: 'bit', color: '#0b7f8c', url: 'https://www.bitpay.co.il/app/share-info?i=8YEJtg4_&j=true', qr: 'donate/bit.svg' },
+            { name: 'PayBox', color: '#1f6feb', url: 'https://links.payboxapp.com/Ge1w8zFpn9b', qr: 'donate/paybox.svg' },
         ];
 
         // Campaigns Definition
@@ -1169,11 +1183,31 @@
                 donateIcon.setAttribute('title', 'Donate');
                 document.getElementById('donate-text').textContent = 'Thank you for your support!';
             }
-            donationLinks.filter(d => d.url).forEach(d => {
+            const isPhone = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+                (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);  // iPad that says it is a Mac
+            donationLinks.forEach(d => {
                 const a = document.createElement('a');
                 a.href = d.url; a.textContent = d.name; a.style.background = d.color;
                 a.target = '_blank'; a.rel = 'noopener';
                 donatePopup.appendChild(a);
+                if (!d.qr || isPhone) return;
+                const box = document.createElement('div');
+                box.className = 'donate-qr';
+                box.style.display = 'none';
+                donatePopup.appendChild(box);
+                a.onclick = (e) => {
+                    e.preventDefault();
+                    const open = box.style.display === 'none';
+                    donatePopup.querySelectorAll('.donate-qr').forEach(b => { b.style.display = 'none'; });
+                    if (!open) return;
+                    if (!box.firstChild) {
+                        const img = document.createElement('img');
+                        img.src = d.qr;
+                        img.alt = `QR ${d.name}`;
+                        box.append(img, isEn ? 'Scan with your phone' : 'סרקו עם הטלפון');
+                    }
+                    box.style.display = '';
+                };
             });
             donateIcon.onclick = (e) => {
                 e.stopPropagation();
