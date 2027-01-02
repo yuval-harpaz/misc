@@ -462,6 +462,7 @@
         // Campaigns Definition
         const campaigns = [
             { name: '24 שעות אחרונות', name_en: 'Last 24 hours', start: 'last24h', end: null },
+            { name: 'ברית אמת', name_en: 'True Alliance', start: '2027-01-02', end: null },
             { name: 'שאגת הארי', name_en: 'Epic Fury', start: '2026-02-28', end: null },
             { name: 'עם כלביא', name_en: 'Twelve-Day War', start: '2025-06-13', end: '2025-06-24' },
             { name: 'חיצי הצפון', name_en: 'Northern Arrows', start: '2024-09-19', end: '2024-11-27' },
@@ -477,8 +478,13 @@
 
 
 
+        // Today's date on the user's clock (toISOString gives the UTC date, a day behind in Israel until 02:00/03:00)
+        function localToday() {
+            const d = new Date();
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
         let DATE_FROM = campaigns[1].start;
-        let DATE_TO = new Date().toISOString().slice(0, 10);
+        let DATE_TO = localToday();
 
         function parseDate(str) {
             if (!str) return null;
@@ -860,7 +866,7 @@
                     document.querySelectorAll('.campaign-btn').forEach(b => b.classList.remove('active'));
                     btn.classList.add('active');
                     DATE_FROM = camp.start;
-                    DATE_TO = camp.end || new Date().toISOString().slice(0, 10);
+                    DATE_TO = camp.end || localToday();
                     dateFromInput.value = DATE_FROM;
                     dateToInput.value = DATE_TO;
                     dateDropdown.classList.remove('show');
